@@ -233,4 +233,159 @@ test('dropdownUtils skips disabled options and computes viewport-safe placement'
   assert.equal(clampedRight.left, 375 - 220 - 12);
 });
 
+test('resolveDailyPuzzleForDate implements 2-tier priority (holiday override > deterministic pool rotation > client fallback)', async () => {
+  const { computePuzzleFingerprint, resolveDailyPuzzleForDate } = await import('./adminLogic');
+  const pool = [
+    {
+      id: 'pool_1',
+      title: '轮播题A',
+      category: 'tactics' as const,
+      difficulty: '基础' as const,
+      stars: 2,
+      fen: '3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4 w - - 0 1',
+      sideToMove: 'red' as const,
+      solutionIccs: ['c6c9'],
+      hint: '',
+      sourceLabel: '池A',
+      enabled: true,
+      fingerprint: computePuzzleFingerprint('3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4 w - - 0 1', ['c6c9']),
+      createdAt: 1000,
+    },
+    {
+      id: 'pool_2',
+      title: '轮播题B',
+      category: 'endgame' as const,
+      difficulty: '进阶' as const,
+      stars: 3,
+      fen: '3ak4/4a4/9/9/9/9/9/4C4/3R5/4K4 w - - 0 1',
+      sideToMove: 'red' as const,
+      solutionIccs: ['d1d9'],
+      hint: '',
+      sourceLabel: '池B',
+      enabled: true,
+      fingerprint: computePuzzleFingerprint('3ak4/4a4/9/9/9/9/9/4C4/3R5/4K4 w - - 0 1', ['d1d9']),
+      createdAt: 2000,
+    },
+  ];
+
+  const overrides = [
+    {
+      id: 'ov_oct1',
+      puzzleDate: '2026-10-01',
+      title: '国庆特别插播题',
+      category: 'ancient' as const,
+      difficulty: '宗师' as const,
+      stars: 5,
+      fen: '4k4/4a4/9/9/9/9/4C4/9/2C6/4K4 w - - 0 1',
+      sideToMove: 'red' as const,
+      solutionIccs: ['c1e1'],
+      hint: '重炮杀',
+      sourceLabel: '国庆特辑',
+      status: 'published' as const,
+      updatedAt: 3000,
+    },
+    {
+      id: 'ov_draft',
+      puzzleDate: '2026-10-02',
+      title: '未发布草稿题',
+      category: 'tactics' as const,
+      difficulty: '高难' as const,
+      stars: 4,
+      fen: '4k4/4a4/9/9/9/9/4C4/9/2C6/4K4 w - - 0 1',
+      sideToMove: 'red' as const,
+      solutionIccs: ['c1e1'],
+      hint: '',
+      sourceLabel: '',
+      status: 'draft' as const,
+      updatedAt: 3000,
+    },
+  ];
+
+  // 1. Published override wins on 2026-10-01
+  const hitOverride = resolveDailyPuzzleForDate('2026-10-01', pool, overrides);
+  assert.equal(hitOverride.hitSource, 'override');
+  assert.equal(hitOverride.puzzle.title, '国庆特别插播题');
+
+  // 2. Draft override on 2026-10-02 is ignored; falls through to deterministic pool rotation
+  const hitOct2 = resolveDailyPuzzleForDate('2026-10-02', pool, overrides);
+  const hitOct2Repeat = resolveDailyPuzzleForDate('2026-10-02', pool, overrides);
+  assert.equal(hitOct2.hitSource, 'pool_rotation');
+  assert.equal(hitOct2.puzzle.id, hitOct2Repeat.puzzle.id);
+
+  // Consecutive days rotate across the enabled pool slots
+  const hitOct3 = resolveDailyPuzzleForDate('2026-10-03', pool, overrides);
+  assert.equal(hitOct3.hitSource, 'pool_rotation');
+  assert.notEqual(hitOct2.puzzle.id, hitOct3.puzzle.id);
+
+  // 3. When all pool puzzles are disabled, falls back to client built-in dailyPuzzles.ts
+  const disabledPool = pool.map((p) => ({ ...p, enabled: false }));
+  const hitFallback = resolveDailyPuzzleForDate('2026-10-04', disabledPool, overrides);
+  assert.equal(hitFallback.hitSource, 'client_fallback');
+});
+
+test('MockAdminApiClient deduplicates imported puzzle pool items and multi-game PGN packs', async () => {
+  const { MockAdminApiClient } = await import('../services/adminApi');
+  const client = new MockAdminApiClient();
+  client.resetSandbox();
+
+  const initialPool = await client.getPuzzlePool();
+  assert.equal(initialPool.totalCount >= 8, true);
+
+  // Import 2 puzzles where 1 is brand new and 1 duplicates an existing seed FEN+solution
+  const importRes = await client.importPuzzlePool([
+    {
+      title: '全新导入测试题 · 双车错2',
+      category: 'tactics',
+      difficulty: '进阶',
+      stars: 3,
+      fen: '3ak4/4a4/9/2R6/9/9/9/9/4R4/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['c6c9'],
+    },
+    {
+      title: '重复种子题',
+      category: 'tactics',
+      difficulty: '基础',
+      stars: 2,
+      fen: '3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['c6c9'],
+    },
+  ]);
+
+  assert.equal(importRes.importedCount, 1);
+  assert.equal(importRes.skippedDuplicateCount, 1);
+
+  // Multi-game PGN import into draft pack deduplicates on second import
+  const { packs } = await client.getContentPacks();
+  const draftPack = packs.find((p) => p.status === 'draft')!;
+  const multiPgn = `[Event "测试第一局"]\n[Red "甲"]\n[Black "乙"]\n[Result "1-0"]\n1. h2e2 h7e7\n\n[Event "测试第二局"]\n[Red "丙"]\n[Black "丁"]\n[Result "0-1"]\n1. g3g4 c6c5`;
+  const pgnRes1 = await client.importPackGames(draftPack.id, { pgnText: multiPgn });
+  assert.equal(pgnRes1.importedCount, 2);
+  assert.equal(pgnRes1.skippedDuplicateCount, 0);
+
+  const pgnRes2 = await client.importPackGames(draftPack.id, { pgnText: multiPgn });
+  assert.equal(pgnRes2.importedCount, 0);
+  assert.equal(pgnRes2.skippedDuplicateCount, 2);
+});
+
+test('getTodayIsoUtc8 and addDaysToIsoDate handle UTC midnight and leap-year boundaries strictly in UTC+8', async () => {
+  const { addDaysToIsoDate, getTodayIsoUtc8 } = await import('./adminLogic');
+
+  // 2026-10-01 17:30 UTC is already 2026-10-02 01:30 in Asia/Shanghai (UTC+8)
+  const utcLateEvening = Date.UTC(2026, 9, 1, 17, 30, 0);
+  assert.equal(getTodayIsoUtc8(utcLateEvening), '2026-10-02');
+
+  // 2026-10-01 15:59 UTC is still 2026-10-01 23:59 in UTC+8
+  const utcJustBeforeMidnightUtc8 = Date.UTC(2026, 9, 1, 15, 59, 0);
+  assert.equal(getTodayIsoUtc8(utcJustBeforeMidnightUtc8), '2026-10-01');
+
+  // Leap-year and month rollovers
+  assert.equal(addDaysToIsoDate('2028-02-28', 1), '2028-02-29');
+  assert.equal(addDaysToIsoDate('2028-02-28', 2), '2028-03-01');
+  assert.equal(addDaysToIsoDate('2026-12-31', 1), '2027-01-01');
+  assert.equal(addDaysToIsoDate('2026-01-01', -1), '2025-12-31');
+});
+
+
 

@@ -240,7 +240,7 @@ export function RedeemCodesView({
             批量生成会员兑换码
           </h2>
           <span className="text-[12px] text-[var(--xq-text-muted)]">
-            明文仅在生成当次展示 · 库内仅落盘 SHA-256 哈希
+            明文仅在本次生成时展示，关闭后不可再次查看
           </span>
         </div>
 
@@ -514,7 +514,7 @@ export function RedeemCodesView({
             {[
               { id: 'ledger' as const, label: `兑换码台账 (${codes.length})` },
               { id: 'redemptions' as const, label: `核销明细 (${redemptions.length})` },
-              { id: 'simulator' as const, label: '核销模拟器 /v1/redeem' },
+              { id: 'simulator' as const, label: '核销测试' },
             ].map((t) => (
               <button
                 key={t.id}
@@ -726,8 +726,7 @@ export function RedeemCodesView({
         {subView === 'simulator' && (
           <div className="p-4 sm:p-5 space-y-4">
             <div className="text-[12px] text-[var(--xq-text-secondary)]">
-              还原客户端开启 <span className="font-mono-num">XQS_FLAG_REDEEM_UI_ENABLED=true</span> 后的{' '}
-              <span className="font-mono-num">POST /v1/redeem</span> 完整校验闭环（格式归一、SHA-256 哈希查库、次数/封禁拦截、权益自动顺延与审计追记）。
+              输入兑换码与目标账号，测试核销校验与会员时长顺延效果。
             </div>
 
             {api.mode === 'mock' && demoHints.length > 0 && (
@@ -833,7 +832,7 @@ export function RedeemCodesView({
               <div className="rounded-lg border border-[var(--xq-jade)]/45 bg-[var(--xq-bg-canvas)] p-4 space-y-2 text-[12px]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-[var(--xq-jade)]">
-                    POST /v1/redeem 核销成功 · +{simResult.durationDays} 天会员权益已入账
+                    核销成功 · +{simResult.durationDays} 天会员权益已入账
                   </span>
                   <button
                     type="button"
@@ -862,7 +861,7 @@ export function RedeemCodesView({
       <ConfirmDialog
         open={vaultCloseConfirm}
         title="尚未复制或导出明文兑换码"
-        description="明文兑换码仅在本次生成时展示一次，数据库仅保存不可逆 SHA-256 哈希。确认直接关闭保险箱吗？"
+        description="明文兑换码仅在本次生成时展示一次，关闭后无法再次查看。确认直接关闭吗？"
         danger
         confirmLabel="确认放弃并关闭"
         cancelLabel="返回保存"

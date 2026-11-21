@@ -3,6 +3,12 @@ import type {
   AuditLogEntry,
   AuditRiskLevel,
   BatchSummary,
+  DailyPuzzleOverride,
+  DailyPuzzleResolution,
+  PuzzleCategory,
+  PuzzleDifficulty,
+  PuzzlePoolItem,
+  PuzzleSideToMove,
   RedeemCodeRecord,
 } from '../types/admin';
 
@@ -150,7 +156,8 @@ export function classifyAuditRisk(action: string): AuditRiskLevel {
     a.includes('revoke') ||
     a.includes('hard_delete') ||
     a.includes('kick') ||
-    a.includes('logout_all')
+    a.includes('logout_all') ||
+    a.includes('deleted')
   ) {
     return 'sensitive';
   }
@@ -170,6 +177,14 @@ export function classifyAuditCategory(action: string): Exclude<AuditCategory, 'a
   }
   if (a.includes('redeem') || a.includes('code')) {
     return 'redeem';
+  }
+  if (
+    a.includes('content') ||
+    a.includes('pack') ||
+    a.includes('puzzle') ||
+    a.includes('daily_puzzle')
+  ) {
+    return 'content';
   }
   return 'sync';
 }
@@ -213,3 +228,254 @@ export function getHardDeleteConfirmToken(entityId: string): string {
   if (trimmed.length <= 6) return trimmed;
   return trimmed.slice(-6);
 }
+
+/**
+ * Deterministic 32-bit FNV-1a hash helper for puzzle fingerprinting and seeded rotation.
+ */
+export function fnv1aHashHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Computes a canonical fingerprint from FEN placement + solutionIccs moves for deduplication.
+ */
+export function computePuzzleFingerprint(fen: string, solutionIccs: string[]): string {
+  const normalizedFen = fen.trim().split(/\s+/).slice(0, 2).join(' ');
+  const normalizedMoves = solutionIccs.map((m) => m.trim().toLowerCase()).filter(Boolean).join(',');
+  const raw = `${normalizedFen}|${normalizedMoves}`;
+  return `fp_${fnv1aHashHex(raw)}${fnv1aHashHex(raw.split('').reverse().join(''))}`;
+}
+
+/**
+ * Returns today's date in YYYY-MM-DD formatted strictly in UTC+8 (Asia/Shanghai).
+ */
+export function getTodayIsoUtc8(now: number = Date.now()): string {
+  const utc8Ms = now + 8 * 3_600_000;
+  return new Date(utc8Ms).toISOString().slice(0, 10);
+}
+
+/**
+ * Adds deltaDays to a YYYY-MM-DD date string without local timezone drift.
+ */
+export function addDaysToIsoDate(baseIso: string, deltaDays: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(baseIso.trim());
+  const baseMs = match
+    ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : Date.now() + 8 * 3_600_000;
+  return new Date(baseMs + deltaDays * DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * Converts YYYY-MM-DD into a deterministic UTC day index since 2025-01-01.
+ */
+export function dateToDayIndex(dateStr: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) {
+    return Math.floor((Date.now() + 8 * 3_600_000) / DAY_MS);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const utcMs = Date.UTC(year, month, day);
+  const epochMs = Date.UTC(2025, 0, 1);
+  return Math.max(0, Math.floor((utcMs - epochMs) / DAY_MS));
+}
+
+const CLIENT_FALLBACK_PUZZLES: Array<{
+  id: string;
+  title: string;
+  category: PuzzleCategory;
+  difficulty: PuzzleDifficulty;
+  stars: number;
+  fen: string;
+  sideToMove: PuzzleSideToMove;
+  solutionIccs: string[];
+  hint: string;
+  sourceLabel: string;
+}> = [
+  {
+    id: 'client_builtin_01',
+    title: '双车错杀',
+    category: 'tactics',
+    difficulty: '基础',
+    stars: 2,
+    fen: '3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4 w - - 0 1',
+    sideToMove: 'red',
+    solutionIccs: ['c6c9'],
+    hint: '前车底线叫杀，后车配合绝杀。',
+    sourceLabel: '默认题库',
+  },
+];
+
+/**
+ * Resolves GET /v1/content/daily-puzzle?date=YYYY-MM-DD with two-tier hit priority:
+ * 1. Override: If a published entry exists in dailyPuzzles for `dateStr`, return it immediately.
+ * 2. Pool Rotation: Deterministic seeded order over enabled pool items (`dayIndex % enabledPool.length`).
+ * 3. Client Fallback: Built-in dailyPuzzles.ts fallback when cloud pool has 0 enabled puzzles.
+ */
+export function resolveDailyPuzzleForDate(
+  dateStr: string,
+  pool: PuzzlePoolItem[],
+  overrides: DailyPuzzleOverride[],
+  seed = 'xqx-daily-pool-seed-2026',
+): DailyPuzzleResolution {
+  const cleanDate = dateStr.trim();
+  const dayIndex = dateToDayIndex(cleanDate);
+  const enabledPool = pool.filter((p) => p.enabled);
+
+  // Tier 1: Check date-specific override (status === 'published')
+  const matchedOverride = overrides.find(
+    (o) => o.puzzleDate === cleanDate && o.status === 'published',
+  );
+  if (matchedOverride) {
+    return {
+      date: cleanDate,
+      hitSource: 'override',
+      algorithmSeed: seed,
+      dayIndex,
+      poolSlotIndex: null,
+      enabledPoolSize: enabledPool.length,
+      puzzle: {
+        id: matchedOverride.id,
+        title: matchedOverride.title,
+        category: matchedOverride.category,
+        difficulty: matchedOverride.difficulty,
+        stars: matchedOverride.stars,
+        fen: matchedOverride.fen,
+        sideToMove: matchedOverride.sideToMove,
+        solutionIccs: [...matchedOverride.solutionIccs],
+        hint: matchedOverride.hint || '',
+        sourceLabel: matchedOverride.sourceLabel || '节日/赛事指定特辑',
+      },
+    };
+  }
+
+  // Tier 2: Deterministic rotation from undated enabled puzzle pool
+  if (enabledPool.length > 0) {
+    const shuffled = [...enabledPool].sort((a, b) => {
+      const ha = fnv1aHashHex(`${seed}:${a.fingerprint || a.id}`);
+      const hb = fnv1aHashHex(`${seed}:${b.fingerprint || b.id}`);
+      return ha.localeCompare(hb);
+    });
+    const slotIndex = dayIndex % shuffled.length;
+    const picked = shuffled[slotIndex];
+    return {
+      date: cleanDate,
+      hitSource: 'pool_rotation',
+      algorithmSeed: seed,
+      dayIndex,
+      poolSlotIndex: slotIndex,
+      enabledPoolSize: enabledPool.length,
+      puzzle: {
+        id: picked.id,
+        title: picked.title,
+        category: picked.category,
+        difficulty: picked.difficulty,
+        stars: picked.stars,
+        fen: picked.fen,
+        sideToMove: picked.sideToMove,
+        solutionIccs: [...picked.solutionIccs],
+        hint: picked.hint || '',
+        sourceLabel: picked.sourceLabel || '云端自动轮播题库池',
+      },
+    };
+  }
+
+  // Tier 3: Client offline fallback
+  const fb = CLIENT_FALLBACK_PUZZLES[dayIndex % CLIENT_FALLBACK_PUZZLES.length];
+  return {
+    date: cleanDate,
+    hitSource: 'client_fallback',
+    algorithmSeed: seed,
+    dayIndex,
+    poolSlotIndex: null,
+    enabledPoolSize: 0,
+    puzzle: { ...fb, solutionIccs: [...fb.solutionIccs] },
+  };
+}
+
+export interface ParsedPgnGameEntry {
+  title: string;
+  redPlayer: string;
+  blackPlayer: string;
+  event: string;
+  result: string;
+  opening: string;
+  pgnText: string;
+  fingerprint: string;
+}
+
+/**
+ * Splits multi-game PGN text into individual games, extracting headers and deterministic fingerprint.
+ */
+export function splitMultiGamePgn(rawText: string): ParsedPgnGameEntry[] {
+  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+
+  // Split whenever a new [Event "..."] or [Game "..."] header block starts after non-header move text
+  const chunks: string[] = [];
+  const lines = normalized.split('\n');
+  let current: string[] = [];
+  let seenMovesInCurrent = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const isHeader = /^\[([A-Za-z0-9_]+)\s+"(.*)"\]$/.test(trimmed);
+    if (isHeader && seenMovesInCurrent && current.length > 0) {
+      chunks.push(current.join('\n').trim());
+      current = [line];
+      seenMovesInCurrent = false;
+    } else {
+      current.push(line);
+      if (trimmed && !isHeader) {
+        seenMovesInCurrent = true;
+      }
+    }
+  }
+  if (current.length > 0) {
+    chunks.push(current.join('\n').trim());
+  }
+
+  return chunks
+    .filter((chunk) => chunk.length > 0)
+    .map((chunk, idx) => {
+      const headers: Record<string, string> = {};
+      const headerRegex = /^\[([A-Za-z0-9_]+)\s+"([^"]*)"\]$/gm;
+      let match: RegExpExecArray | null;
+      while ((match = headerRegex.exec(chunk)) !== null) {
+        headers[match[1].toLowerCase()] = match[2].trim();
+      }
+      const event = headers.event || '';
+      const redPlayer = headers.red || '';
+      const blackPlayer = headers.black || '';
+      const result = headers.result || '*';
+      const opening = headers.opening || '';
+      const title =
+        headers.title ||
+        (redPlayer && blackPlayer
+          ? `${redPlayer} 先${result === '1-0' ? '胜' : result === '0-1' ? '负' : '和'} ${blackPlayer}`
+          : event || `精选导入对局 #${idx + 1}`);
+      const cleanMovesBody = chunk
+        .replace(/^\[[^\]]*\]\s*$/gm, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const fpSource = `${redPlayer}|${blackPlayer}|${headers.fen || 'start'}|${cleanMovesBody}`;
+      const fingerprint = `pgn_${fnv1aHashHex(fpSource)}${fnv1aHashHex(cleanMovesBody || chunk)}`;
+      return {
+        title,
+        redPlayer,
+        blackPlayer,
+        event,
+        result,
+        opening,
+        pgnText: chunk,
+        fingerprint,
+      };
+    });
+}
+

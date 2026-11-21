@@ -124,8 +124,8 @@ export function SyncRecordsView({
       open: true,
       title: hard ? '高危确认：物理彻底删除云端记录' : '确认软删除（生成同步墓碑）',
       description: hard
-        ? `即将从 PostgreSQL 中永久抹除「${rec.titlePreview || rec.entityId}」，不可恢复，且不会向客户端下发删除墓碑。`
-        : `将为「${rec.titlePreview || rec.entityId}」写入 deleted=true 墓碑标记并推进同步版本 seq，客户端下次增量拉取时将自动移除本地对应条目。`,
+        ? `即将永久删除「${rec.titlePreview || rec.entityId}」，删除后不可恢复。`
+        : `将为「${rec.titlePreview || rec.entityId}」标记软删除，用户端下次同步时将自动移除对应条目。`,
       impacts: [
         `所属用户：${rec.nickname} (${truncateId(rec.userId, 8, 4)})`,
         `实体定位：${rec.entityType} / ${rec.entityId}`,

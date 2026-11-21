@@ -1,22 +1,39 @@
 import {
   calculateEntitlementExtension,
+  computePuzzleFingerprint,
   generateRedeemCodeString,
   normalizeRedeemCode,
+  resolveDailyPuzzleForDate,
+  splitMultiGamePgn,
 } from '../lib/adminLogic';
 import { sha256Hex } from '../lib/format';
 import type {
   AdminUserSummary,
   AuditLogEntry,
+  ContentPack,
+  ContentPackGame,
+  CreateContentPackPayload,
+  DailyPuzzleOverride,
+  DailyPuzzleResolution,
   DataSourceMode,
   GenerateCodesPayload,
   GenerateCodesResponse,
+  ImportPackGamesResponse,
+  ImportPuzzlePoolInputItem,
+  ImportPuzzlePoolResponse,
   OverviewResponse,
+  PackStatus,
   PlanCode,
+  PuzzleCategory,
+  PuzzleDifficulty,
+  PuzzlePoolItem,
+  PuzzleSideToMove,
   RedeemCodesListResponse,
   RedeemSimulateResponse,
   SyncEntityType,
   SyncRecordDetail,
   SyncRecordSummary,
+  UpsertDailyPuzzlePayload,
   UserDetailResponse,
   UserEntitlement,
   UserStatus,
@@ -60,13 +77,31 @@ export interface AdminApiClient {
     entityId: string,
     hard: boolean,
   ): Promise<void>;
+  getContentPacks(): Promise<{ packs: ContentPack[] }>;
+  createContentPack(payload: CreateContentPackPayload): Promise<{ pack: ContentPack }>;
+  updateContentPackStatus(packId: string, status: PackStatus): Promise<void>;
+  deleteContentPack(packId: string): Promise<void>;
+  getPackGames(packId: string): Promise<{ games: ContentPackGame[] }>;
+  importPackGames(
+    packId: string,
+    payload: { pgnText: string; defaultTags?: string[] },
+  ): Promise<ImportPackGamesResponse>;
+  deletePackGame(packId: string, gameId: string): Promise<void>;
+  getPuzzlePool(): Promise<{ puzzles: PuzzlePoolItem[]; enabledCount: number; totalCount: number }>;
+  importPuzzlePool(puzzles: ImportPuzzlePoolInputItem[]): Promise<ImportPuzzlePoolResponse>;
+  updatePuzzlePoolItem(id: string, payload: { enabled: boolean }): Promise<void>;
+  deletePuzzlePoolItem(id: string): Promise<void>;
+  getDailyPuzzles(): Promise<{ puzzles: DailyPuzzleOverride[] }>;
+  upsertDailyPuzzle(payload: UpsertDailyPuzzlePayload): Promise<{ puzzle: DailyPuzzleOverride }>;
+  deleteDailyPuzzle(id: string): Promise<void>;
+  previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution>;
   getAuditLogs(limit?: number): Promise<{ logs: AuditLogEntry[] }>;
   resetSandbox?(): void;
   getDemoCodesHint?(): { code: string; batch: string; durationDays: number }[];
 }
 
 const SESSION_KEY = 'xqx_admin_session_v1';
-const MOCK_STORAGE_KEY = 'xqx_admin_mock_state_v1';
+const MOCK_STORAGE_KEY = 'xqx_admin_mock_state_v2';
 
 export function getStoredSessionToken(): string {
   try {
@@ -254,6 +289,110 @@ export class LiveAdminApiClient implements AdminApiClient {
     );
   }
 
+  getContentPacks() {
+    return this.request<{ packs: ContentPack[] }>('/v1/admin/content/packs');
+  }
+
+  createContentPack(payload: CreateContentPackPayload) {
+    return this.request<{ pack: ContentPack }>('/v1/admin/content/packs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateContentPackStatus(packId: string, status: PackStatus) {
+    await this.request(`/v1/admin/content/packs/${encodeURIComponent(packId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+  }
+
+  async deleteContentPack(packId: string) {
+    await this.request(`/v1/admin/content/packs/${encodeURIComponent(packId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getPackGames(packId: string) {
+    return this.request<{ games: ContentPackGame[] }>(
+      `/v1/admin/content/packs/${encodeURIComponent(packId)}/games`,
+    );
+  }
+
+  importPackGames(packId: string, payload: { pgnText: string; defaultTags?: string[] }) {
+    return this.request<ImportPackGamesResponse>(
+      `/v1/admin/content/packs/${encodeURIComponent(packId)}/games`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
+  async deletePackGame(packId: string, gameId: string) {
+    await this.request(
+      `/v1/admin/content/packs/${encodeURIComponent(packId)}/games/${encodeURIComponent(gameId)}`,
+      { method: 'DELETE' },
+    );
+  }
+
+  getPuzzlePool() {
+    return this.request<{ puzzles: PuzzlePoolItem[]; enabledCount: number; totalCount: number }>(
+      '/v1/admin/content/puzzle-pool',
+    );
+  }
+
+  importPuzzlePool(puzzles: ImportPuzzlePoolInputItem[]) {
+    return this.request<ImportPuzzlePoolResponse>('/v1/admin/content/puzzle-pool/import', {
+      method: 'POST',
+      body: JSON.stringify({ puzzles }),
+    });
+  }
+
+  async updatePuzzlePoolItem(id: string, payload: { enabled: boolean }) {
+    await this.request(`/v1/admin/content/puzzle-pool/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deletePuzzlePoolItem(id: string) {
+    await this.request(`/v1/admin/content/puzzle-pool/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getDailyPuzzles() {
+    return this.request<{ puzzles: DailyPuzzleOverride[] }>('/v1/admin/content/daily-puzzles');
+  }
+
+  upsertDailyPuzzle(payload: UpsertDailyPuzzlePayload) {
+    return this.request<{ puzzle: DailyPuzzleOverride }>('/v1/admin/content/daily-puzzles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteDailyPuzzle(id: string) {
+    await this.request(`/v1/admin/content/daily-puzzles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution> {
+    try {
+      return await this.request<DailyPuzzleResolution>(
+        `/v1/content/daily-puzzle?date=${encodeURIComponent(date)}`,
+      );
+    } catch {
+      const [poolRes, overridesRes] = await Promise.all([
+        this.getPuzzlePool(),
+        this.getDailyPuzzles(),
+      ]);
+      return resolveDailyPuzzleForDate(date, poolRes.puzzles, overridesRes.puzzles);
+    }
+  }
+
   getAuditLogs(limit = 80) {
     return this.request<{ logs: AuditLogEntry[] }>(`/v1/admin/audit-logs?limit=${limit}`);
   }
@@ -272,7 +411,14 @@ export class MockAdminApiClient implements AdminApiClient {
       const raw = localStorage.getItem(MOCK_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as MockState;
-        if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.syncRecords)) {
+        if (
+          parsed &&
+          Array.isArray(parsed.users) &&
+          Array.isArray(parsed.syncRecords) &&
+          Array.isArray(parsed.contentPacks) &&
+          Array.isArray(parsed.puzzlePool) &&
+          Array.isArray(parsed.dailyPuzzles)
+        ) {
           return parsed;
         }
       }
@@ -426,6 +572,11 @@ export class MockAdminApiClient implements AdminApiClient {
     ).length;
     const totalRedeemCodes = this.state.codes.reduce((acc, c) => acc + c.maxUses, 0);
     const usedRedeemCodes = this.state.codes.reduce((acc, c) => acc + c.usedCount, 0);
+    const publishedPacks = (this.state.contentPacks || []).filter((p) => p.status === 'published').length;
+    const enabledPoolPuzzles = (this.state.puzzlePool || []).filter((p) => p.enabled).length;
+    const publishedDailyPuzzles = (this.state.dailyPuzzles || []).filter(
+      (p) => p.status === 'published',
+    ).length;
 
     return {
       accessMode: this.state.accessMode,
@@ -440,6 +591,9 @@ export class MockAdminApiClient implements AdminApiClient {
       totalSyncStorageBytes,
       usedRedeemCodes,
       totalRedeemCodes,
+      publishedPacks,
+      enabledPoolPuzzles,
+      publishedDailyPuzzles,
       wxConfigured: this.state.wxConfigured,
       smtpConfigured: this.state.smtpConfigured,
       features: { ...this.state.features },
@@ -778,6 +932,389 @@ export class MockAdminApiClient implements AdminApiClient {
       });
     }
     this.persist();
+  }
+
+  async getContentPacks() {
+    await this.delay(70);
+    return {
+      packs: [...this.state.contentPacks].sort((a, b) => b.updatedAt - a.updatedAt),
+    };
+  }
+
+  async createContentPack(payload: CreateContentPackPayload) {
+    await this.delay(100);
+    const slug = payload.slug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+    const title = payload.title.trim();
+    if (!slug || !title) {
+      throw new Error('谱包唯一标识 (slug) 与标题不能为空');
+    }
+    if (this.state.contentPacks.some((p) => p.slug === slug)) {
+      throw new Error(`谱包唯一标识 "${slug}" 已存在，请更换其他 slug`);
+    }
+    const now = Date.now();
+    const pack: ContentPack = {
+      id: `pack_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      slug,
+      title,
+      subtitle: (payload.subtitle || '').trim(),
+      description: (payload.description || '').trim(),
+      category: payload.category || 'classic',
+      tier: payload.tier || 'free',
+      version: 1,
+      gamesCount: 0,
+      status: 'draft',
+      tags: payload.tags || [],
+      publishedAt: null,
+      updatedAt: now,
+      createdAt: now,
+    };
+    this.state.contentPacks.unshift(pack);
+    this.state.packGamesByPackId[pack.id] = [];
+    this.appendAudit('admin', 'content.pack_created', null, {
+      packId: pack.id,
+      slug: pack.slug,
+      title: pack.title,
+      tier: pack.tier,
+    });
+    this.persist();
+    return { pack: { ...pack } };
+  }
+
+  async updateContentPackStatus(packId: string, status: PackStatus) {
+    await this.delay(85);
+    const pack = this.state.contentPacks.find((p) => p.id === packId);
+    if (!pack) throw new Error('未找到对应的精选谱包');
+    const prevStatus = pack.status;
+    pack.status = status;
+    pack.updatedAt = Date.now();
+    if (status === 'published') {
+      pack.version += 1;
+      pack.publishedAt = pack.updatedAt;
+    }
+    this.appendAudit('admin', 'content.pack_status_updated', null, {
+      packId,
+      slug: pack.slug,
+      prevStatus,
+      nextStatus: status,
+      version: pack.version,
+    });
+    this.persist();
+  }
+
+  async deleteContentPack(packId: string) {
+    await this.delay(95);
+    const idx = this.state.contentPacks.findIndex((p) => p.id === packId);
+    if (idx === -1) throw new Error('未找到对应的精选谱包');
+    const [removed] = this.state.contentPacks.splice(idx, 1);
+    delete this.state.packGamesByPackId[packId];
+    this.appendAudit('admin', 'content.pack_deleted', null, {
+      packId,
+      slug: removed.slug,
+      title: removed.title,
+    });
+    this.persist();
+  }
+
+  async getPackGames(packId: string) {
+    await this.delay(70);
+    const games = this.state.packGamesByPackId[packId] || [];
+    return {
+      games: [...games].sort((a, b) => a.sortOrder - b.sortOrder),
+    };
+  }
+
+  async importPackGames(
+    packId: string,
+    payload: { pgnText: string; defaultTags?: string[] },
+  ): Promise<ImportPackGamesResponse> {
+    await this.delay(120);
+    const pack = this.state.contentPacks.find((p) => p.id === packId);
+    if (!pack) throw new Error('未找到对应的精选谱包');
+    const parsedEntries = splitMultiGamePgn(payload.pgnText);
+    if (parsedEntries.length === 0) {
+      throw new Error('未能从 PGN 文本中解析出有效棋谱，请检查格式');
+    }
+
+    if (!this.state.packGamesByPackId[packId]) {
+      this.state.packGamesByPackId[packId] = [];
+    }
+    const existingList = this.state.packGamesByPackId[packId];
+    const existingFingerprints = new Set(existingList.map((g) => g.fingerprint));
+    let importedCount = 0;
+    let skippedDuplicateCount = 0;
+    const now = Date.now();
+
+    for (const entry of parsedEntries) {
+      if (existingFingerprints.has(entry.fingerprint)) {
+        skippedDuplicateCount += 1;
+        continue;
+      }
+      existingFingerprints.add(entry.fingerprint);
+      importedCount += 1;
+      existingList.push({
+        id: `pg_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}_${importedCount}`,
+        packId,
+        sortOrder: existingList.length + 1,
+        title: entry.title,
+        redPlayer: entry.redPlayer,
+        blackPlayer: entry.blackPlayer,
+        event: entry.event,
+        result: entry.result,
+        opening: entry.opening,
+        pgnText: entry.pgnText,
+        fingerprint: entry.fingerprint,
+        createdAt: now,
+      });
+    }
+
+    pack.gamesCount = existingList.length;
+    if (importedCount > 0) {
+      pack.version += 1;
+      pack.updatedAt = now;
+    }
+
+    this.appendAudit('admin', 'content.pack_games_imported', null, {
+      packId,
+      slug: pack.slug,
+      importedCount,
+      skippedDuplicateCount,
+      totalGamesCount: pack.gamesCount,
+    });
+    this.persist();
+
+    return {
+      importedCount,
+      skippedDuplicateCount,
+      totalGamesCount: pack.gamesCount,
+    };
+  }
+
+  async deletePackGame(packId: string, gameId: string) {
+    await this.delay(80);
+    const pack = this.state.contentPacks.find((p) => p.id === packId);
+    const list = this.state.packGamesByPackId[packId] || [];
+    const idx = list.findIndex((g) => g.id === gameId);
+    if (idx === -1) throw new Error('未找到该棋谱条目');
+    const [removed] = list.splice(idx, 1);
+    list.forEach((g, i) => {
+      g.sortOrder = i + 1;
+    });
+    if (pack) {
+      pack.gamesCount = list.length;
+      pack.version += 1;
+      pack.updatedAt = Date.now();
+    }
+    this.appendAudit('admin', 'content.pack_game_deleted', null, {
+      packId,
+      gameId,
+      title: removed.title,
+    });
+    this.persist();
+  }
+
+  async getPuzzlePool() {
+    await this.delay(75);
+    const puzzles = [...this.state.puzzlePool].sort((a, b) => b.createdAt - a.createdAt);
+    const enabledCount = puzzles.filter((p) => p.enabled).length;
+    return {
+      puzzles,
+      enabledCount,
+      totalCount: puzzles.length,
+    };
+  }
+
+  async importPuzzlePool(items: ImportPuzzlePoolInputItem[]): Promise<ImportPuzzlePoolResponse> {
+    await this.delay(120);
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('导入的题库数组不能为空');
+    }
+
+    const existingFingerprints = new Set(this.state.puzzlePool.map((p) => p.fingerprint));
+    let importedCount = 0;
+    let skippedDuplicateCount = 0;
+    let invalidCount = 0;
+    const now = Date.now();
+
+    for (const raw of items) {
+      const title = (raw.title || '').trim();
+      const fen = (raw.fen || '').trim();
+      const solutionIccs = Array.isArray(raw.solutionIccs)
+        ? raw.solutionIccs.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+        : [];
+      if (!title || !fen || solutionIccs.length === 0) {
+        invalidCount += 1;
+        continue;
+      }
+      const fp = computePuzzleFingerprint(fen, solutionIccs);
+      if (existingFingerprints.has(fp)) {
+        skippedDuplicateCount += 1;
+        continue;
+      }
+      existingFingerprints.add(fp);
+      importedCount += 1;
+
+      const category: PuzzleCategory =
+        raw.category === 'ancient' || raw.category === 'endgame' ? raw.category : 'tactics';
+      const difficulty: PuzzleDifficulty =
+        raw.difficulty === '基础' ||
+        raw.difficulty === '进阶' ||
+        raw.difficulty === '高难' ||
+        raw.difficulty === '宗师'
+          ? raw.difficulty
+          : '进阶';
+      const stars = Math.max(1, Math.min(5, Number(raw.stars) || 3));
+      const sideToMove: PuzzleSideToMove = raw.sideToMove === 'black' ? 'black' : 'red';
+
+      this.state.puzzlePool.unshift({
+        id: `pool_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}_${importedCount}`,
+        title,
+        category,
+        difficulty,
+        stars,
+        fen,
+        sideToMove,
+        solutionIccs,
+        hint: (raw.hint || '').trim(),
+        sourceLabel: (raw.sourceLabel || '云端自动轮播题库池').trim(),
+        enabled: true,
+        fingerprint: fp,
+        createdAt: now + importedCount,
+      });
+    }
+
+    const enabledPoolCount = this.state.puzzlePool.filter((p) => p.enabled).length;
+    this.appendAudit('admin', 'content.puzzle_pool_imported', null, {
+      importedCount,
+      skippedDuplicateCount,
+      invalidCount,
+      enabledPoolCount,
+      totalPoolCount: this.state.puzzlePool.length,
+    });
+    this.persist();
+
+    return {
+      importedCount,
+      skippedDuplicateCount,
+      invalidCount,
+      enabledPoolCount,
+      totalPoolCount: this.state.puzzlePool.length,
+    };
+  }
+
+  async updatePuzzlePoolItem(id: string, payload: { enabled: boolean }) {
+    await this.delay(75);
+    const target = this.state.puzzlePool.find((p) => p.id === id);
+    if (!target) throw new Error('未找到对应的题库池题目');
+    target.enabled = Boolean(payload.enabled);
+    this.appendAudit('admin', 'content.puzzle_pool_toggled', null, {
+      id,
+      title: target.title,
+      enabled: target.enabled,
+    });
+    this.persist();
+  }
+
+  async deletePuzzlePoolItem(id: string) {
+    await this.delay(80);
+    const idx = this.state.puzzlePool.findIndex((p) => p.id === id);
+    if (idx === -1) throw new Error('未找到对应的题库池题目');
+    const [removed] = this.state.puzzlePool.splice(idx, 1);
+    this.appendAudit('admin', 'content.puzzle_pool_deleted', null, {
+      id,
+      title: removed.title,
+      fingerprint: removed.fingerprint,
+    });
+    this.persist();
+  }
+
+  async getDailyPuzzles() {
+    await this.delay(75);
+    return {
+      puzzles: [...this.state.dailyPuzzles].sort((a, b) =>
+        b.puzzleDate.localeCompare(a.puzzleDate),
+      ),
+    };
+  }
+
+  async upsertDailyPuzzle(payload: UpsertDailyPuzzlePayload) {
+    await this.delay(100);
+    const puzzleDate = payload.puzzleDate.trim();
+    const title = payload.title.trim();
+    const fen = payload.fen.trim();
+    const solutionIccs = payload.solutionIccs.map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(puzzleDate)) {
+      throw new Error('排期日期格式须为 YYYY-MM-DD');
+    }
+    if (!title || !fen || solutionIccs.length === 0) {
+      throw new Error('题目名称、初始 FEN 与正解走法序列不能为空');
+    }
+
+    const now = Date.now();
+    const existingIdx = this.state.dailyPuzzles.findIndex((p) => p.puzzleDate === puzzleDate);
+    let record: DailyPuzzleOverride;
+
+    if (existingIdx >= 0) {
+      record = {
+        ...this.state.dailyPuzzles[existingIdx],
+        title,
+        category: payload.category,
+        difficulty: payload.difficulty,
+        stars: payload.stars,
+        fen,
+        sideToMove: payload.sideToMove,
+        solutionIccs,
+        hint: (payload.hint || '').trim(),
+        sourceLabel: (payload.sourceLabel || '').trim(),
+        status: payload.status,
+        updatedAt: now,
+      };
+      this.state.dailyPuzzles[existingIdx] = record;
+    } else {
+      record = {
+        id: `dp_${puzzleDate.replace(/-/g, '')}_${Math.random().toString(36).slice(2, 6)}`,
+        puzzleDate,
+        title,
+        category: payload.category,
+        difficulty: payload.difficulty,
+        stars: payload.stars,
+        fen,
+        sideToMove: payload.sideToMove,
+        solutionIccs,
+        hint: (payload.hint || '').trim(),
+        sourceLabel: (payload.sourceLabel || '').trim(),
+        status: payload.status,
+        updatedAt: now,
+      };
+      this.state.dailyPuzzles.unshift(record);
+    }
+
+    this.appendAudit('admin', 'content.daily_puzzle_upserted', null, {
+      id: record.id,
+      puzzleDate: record.puzzleDate,
+      title: record.title,
+      status: record.status,
+    });
+    this.persist();
+    return { puzzle: { ...record } };
+  }
+
+  async deleteDailyPuzzle(id: string) {
+    await this.delay(80);
+    const idx = this.state.dailyPuzzles.findIndex((p) => p.id === id);
+    if (idx === -1) throw new Error('未找到对应的节日/指定日期覆盖题');
+    const [removed] = this.state.dailyPuzzles.splice(idx, 1);
+    this.appendAudit('admin', 'content.daily_puzzle_deleted', null, {
+      id,
+      puzzleDate: removed.puzzleDate,
+      title: removed.title,
+    });
+    this.persist();
+  }
+
+  async previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution> {
+    await this.delay(50);
+    return resolveDailyPuzzleForDate(date, this.state.puzzlePool, this.state.dailyPuzzles);
   }
 
   async getAuditLogs(limit = 80) {

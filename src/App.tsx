@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminShell } from './components/AdminShell';
 import { AuditLogsView } from './components/AuditLogsView';
+import { ContentPublishingView } from './components/ContentPublishingView';
 import { LoginGate } from './components/LoginGate';
 import { OverviewView } from './components/OverviewView';
 import { RedeemCodesView } from './components/RedeemCodesView';
@@ -296,6 +297,15 @@ export default function App() {
             refreshSignal={refreshSignal}
             initialUserFilter={pendingSyncUserFilter}
             onClearInitialUserFilter={() => setPendingSyncUserFilter('')}
+            onNotify={pushToast}
+            onDataMutated={handleDataMutated}
+          />
+        )}
+
+        {activeTab === 'content' && (
+          <ContentPublishingView
+            api={api}
+            refreshSignal={refreshSignal}
             onNotify={pushToast}
             onDataMutated={handleDataMutated}
           />

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   Activity,
+  BookOpen,
   Cloud,
   KeyRound,
   LogOut,
@@ -37,6 +38,7 @@ const NAV_ITEMS: {
   { id: 'users', label: '注册用户与会员', shortLabel: '用户', icon: Users },
   { id: 'codes', label: '兑换码批次', shortLabel: '兑换码', icon: KeyRound },
   { id: 'sync', label: '云端同步数据', shortLabel: '云数据', icon: Cloud },
+  { id: 'content', label: '内容与谱包发布', shortLabel: '内容', icon: BookOpen },
   { id: 'audit', label: '安全审计日志', shortLabel: '审计', icon: ShieldAlert },
 ];
 
@@ -259,7 +261,7 @@ export function AdminShell({
         aria-label="底部快捷导航"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--xq-border)] bg-[var(--xq-bg-surface)]/95 backdrop-blur-md pb-safe"
       >
-        <div className="grid grid-cols-5 h-[58px]">
+        <div className="grid grid-cols-6 h-[58px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

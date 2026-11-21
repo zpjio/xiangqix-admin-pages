@@ -469,12 +469,91 @@
 | 兑换码 (`redeem`) | **异常拦截 (红色)** | `redeem.failed_banned`、`redeem.failed_invalid`、`redeem.denied` |
 | 云数据 (`sync`) | 正常 | `sync.soft_deleted` |
 | 云数据 (`sync`) | **高危变更 (琥珀)** | `sync.hard_deleted` |
+| 内容发布 (`content`) | 正常 | `content.pack_created`、`content.pack_status_updated`、`content.pack_games_imported`、`content.puzzle_pool_imported`、`content.puzzle_pool_toggled`、`content.daily_puzzle_upserted` |
+| 内容发布 (`content`) | **高危变更 (琥珀)** | `content.pack_deleted`、`content.pack_game_deleted`、`content.puzzle_pool_deleted`、`content.daily_puzzle_deleted` |
 
-> 分级匹配关键字参考：`failed` / `locked` / `brute` / `denied` / `invalid` $\rightarrow$ **异常拦截**；`ban` / `revoke` / `hard_delete` / `kick` / `logout_all` $\rightarrow$ **高危变更**。
+> 分级匹配关键字参考：`failed` / `locked` / `brute` / `denied` / `invalid` $\rightarrow$ **异常拦截**；`ban` / `revoke` / `hard_delete` / `kick` / `logout_all` / `deleted` $\rightarrow$ **高危变更**。
 
 ---
 
-## 8. 联调验收清单（Checklist）
+## 8. 内容与谱包发布接口（零运维题库池轮播 + 节日插播 + 官方精选谱包）
+
+此外，`GET /v1/admin/overview` 返回体新增 3 个可选统计计数字段供总览第 7 张指标卡展示：
+- `publishedPacks`: 已发布精选谱包数 (`status === 'published'`)
+- `enabledPoolPuzzles`: 云端自动轮播题库池启用中题目数 (`enabled === true`)
+- `publishedDailyPuzzles`: 已发布节假日/活动指定日期覆盖特辑数 (`status === 'published'`)
+
+### 8.1 客户端「每日一局」两级命中接口（核心零运维排期方案）
+- **端点**：`GET /v1/content/daily-puzzle?date=YYYY-MM-DD`
+- **Query 参数**：`date`（可选，格式 `YYYY-MM-DD`；未传时默认按服务端 `UTC+8` 当日日期计算）。
+- **两级命中优先级逻辑**：
+  1. **第一优先级（节假日 / 大赛指定日期插播 `hitSource: "override"`）**：
+     - 查询 `daily_puzzles` 表是否存在 `puzzle_date = :date AND status = 'published'` 的记录。
+     - 若命中，直接返回该指定日期特辑（春节、国庆、大师赛决赛日才填，平时无需维护）。
+  2. **第二优先级（默认无日期题库池确定性轮播 `hitSource: "pool_rotation"`）**：
+     - 查询 `daily_puzzle_pool` 表中所有 `enabled = true` 的无日期题目。
+     - 使用确定性种子（如 `xqx-daily-pool-seed-2026`）配合题目 `fingerprint` 哈希做固定顺序洗牌（确保同一池子在所有节点排序一致）。
+     - 计算 `dayIndex = floor((UTC(date) - UTC('2025-01-01')) / 86400000)`，取 `slotIndex = dayIndex % enabledPool.length`。
+     - 返回 `shuffledPool[slotIndex]`。全网所有客户端在同一天拿到完全同一道题，日常运营成本为 0。
+  3. **客户端断网/空池兜底（`hitSource: "client_fallback"`）**：
+     - 当客户端离线或云端题库池为空时，无缝回退到客户端内置的 `dailyPuzzles.ts`。
+- **成功响应 (`200 OK`)**：
+  ```json
+  {
+    "date": "2026-11-21",
+    "hitSource": "pool_rotation",
+    "algorithmSeed": "xqx-daily-pool-seed-2026",
+    "dayIndex": 689,
+    "poolSlotIndex": 3,
+    "enabledPoolSize": 180,
+    "puzzle": {
+      "id": "pool_2026_004",
+      "title": "古谱残局 · 重炮一线连杀",
+      "category": "ancient",
+      "difficulty": "进阶",
+      "stars": 3,
+      "fen": "4k4/4a4/9/9/9/9/4C4/9/2C6/4K4 w - - 0 1",
+      "sideToMove": "red",
+      "solutionIccs": ["c1e1"],
+      "hint": "后炮平中借前炮作炮架，双炮重叠成杀。",
+      "sourceLabel": "橘中秘 · 残局谱"
+    }
+  }
+  ```
+
+### 8.2 自动轮播题库池管理接口（无日期批量导入）
+- **获取题库池列表**：`GET /v1/admin/content/puzzle-pool`
+  - 返回：`{ "puzzles": PuzzlePoolItem[], "enabledCount": 7, "totalCount": 8 }`
+- **批量导入无日期题目（自动按 `FEN + solutionIccs` 指纹去重）**：`POST /v1/admin/content/puzzle-pool/import`
+  - 请求体：`{ "puzzles": [{ "title": "...", "category": "tactics", "difficulty": "进阶", "stars": 3, "fen": "...", "sideToMove": "red", "solutionIccs": ["c6c9"], "hint": "...", "sourceLabel": "..." }] }`
+  - 返回：`{ "importedCount": 3, "skippedDuplicateCount": 0, "invalidCount": 0, "enabledPoolCount": 10, "totalPoolCount": 11 }`
+- **启用 / 暂停单题参与轮播**：`PATCH /v1/admin/content/puzzle-pool/:id`
+  - 请求体：`{ "enabled": false }`
+- **从题库池永久移除单题**：`DELETE /v1/admin/content/puzzle-pool/:id` (`204 No Content`)
+
+### 8.3 节假日 / 专题活动指定日期覆盖接口
+- **获取指定日期特辑列表**：`GET /v1/admin/content/daily-puzzles`
+  - 返回：`{ "puzzles": DailyPuzzleOverride[] }`（按 `puzzleDate` 倒序）
+- **新增或按日期覆盖特辑 (Upsert by `puzzleDate`)**：`POST /v1/admin/content/daily-puzzles`
+  - 请求体：`{ "puzzleDate": "2026-10-01", "title": "国庆特辑 · 七星聚会", "category": "ancient", "difficulty": "宗师", "stars": 5, "fen": "...", "sideToMove": "red", "solutionIccs": ["c6c9"], "hint": "...", "sourceLabel": "...", "status": "published" }`
+- **删除指定日期特辑（删除后当日自动恢复题库池轮播）**：`DELETE /v1/admin/content/daily-puzzles/:id` (`204 No Content`)
+
+### 8.4 官方精选谱包与批量 PGN 棋谱管理接口
+- **获取谱包列表**：`GET /v1/admin/content/packs` $\rightarrow$ `{ "packs": ContentPack[] }`
+- **创建新谱包（初始 `status: "draft"`, `version: 1`）**：`POST /v1/admin/content/packs`
+  - 请求体：`{ "slug": "classic-juzhongmi", "title": "橘中秘精编", "subtitle": "...", "description": "...", "category": "classic", "tier": "free", "tags": ["橘中秘"] }`
+- **发布上线 / 下架归档谱包**：`PATCH /v1/admin/content/packs/:packId`
+  - 请求体：`{ "status": "published" | "archived" | "draft" }`（切换为 `published` 时 `version += 1` 并更新 `publishedAt`）
+- **删除谱包及其关联棋谱**：`DELETE /v1/admin/content/packs/:packId` (`204 No Content`)
+- **获取谱包内棋谱列表**：`GET /v1/admin/content/packs/:packId/games` $\rightarrow$ `{ "games": ContentPackGame[] }`
+- **批量导入多局 PGN 文本（自动拆分多局并按指纹去重）**：`POST /v1/admin/content/packs/:packId/games`
+  - 请求体：`{ "pgnText": "[Event \"...\"]\n...", "defaultTags": [] }`
+  - 返回：`{ "importedCount": 2, "skippedDuplicateCount": 0, "totalGamesCount": 4 }`（如有新增对局，自动递增谱包 `version` 并同步 `gamesCount`）
+- **移除谱包内单局棋谱**：`DELETE /v1/admin/content/packs/:packId/games/:gameId` (`204 No Content`)
+
+---
+
+## 9. 联调验收清单（Checklist）
 
 1. **时间戳单位**：确认所有时间戳字段均为 13 位毫秒级整数（如 `1763707724000`），而非 10 位秒数。
 2. **错误消息结构**：所有 `4xx/5xx` 返回 JSON `{ "title": "...", "detail": "面向运维的清晰中文错误说明" }`。
@@ -482,3 +561,5 @@
 4. **兑换码哈希保护**：`GET /v1/admin/redeem-codes` 返回体中绝不能包含明文兑换码；明文仅出现在 `POST /v1/admin/redeem-codes/generate` 当次返回中。
 5. **权益顺延叠加**：对已是会员的账号再次赠送会员或核销兑换码，`startsAt` 应无缝衔接原 `planExpiresAt`，不覆盖丢弃剩余天数。
 6. **硬删除与软删除**：`hard=false` 需在 `includeDeleted=true` 时仍可见且 `deleted === true`；`hard=true` 后彻底从库中消失。
+7. **每日一局两级命中**：当指定日期无 `published` 特辑（或特辑已被删除/设为 `draft`）时，`GET /v1/content/daily-puzzle?date=YYYY-MM-DD` 必须稳定返回云端 `enabled` 题库池中的确定性轮播题，且相同日期多次请求结果完全一致。
+

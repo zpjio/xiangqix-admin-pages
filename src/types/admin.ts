@@ -1,6 +1,6 @@
 export type DataSourceMode = 'mock' | 'live';
 export type ThemeMode = 'dark' | 'light';
-export type AdminTab = 'overview' | 'users' | 'codes' | 'sync' | 'audit';
+export type AdminTab = 'overview' | 'users' | 'codes' | 'sync' | 'content' | 'audit';
 
 export type PlanCode = 'member' | 'free';
 export type UserStatus = 'active' | 'banned';
@@ -31,6 +31,9 @@ export interface OverviewResponse {
   totalSyncStorageBytes: number;
   usedRedeemCodes: number;
   totalRedeemCodes: number;
+  publishedPacks?: number;
+  enabledPoolPuzzles?: number;
+  publishedDailyPuzzles?: number;
   wxConfigured: boolean;
   smtpConfigured: boolean;
   features: AdminFeatures;
@@ -163,6 +166,150 @@ export interface SyncRecordDetail extends SyncRecordSummary {
   };
 }
 
+export type PackCategory = 'classic' | 'master' | 'tournament' | 'opening' | 'endgame';
+export type PackStatus = 'draft' | 'published' | 'archived';
+export type PackTier = PlanCode;
+
+export interface ContentPack {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  category: PackCategory;
+  tier: PackTier;
+  status: PackStatus;
+  tags: string[];
+  version: number;
+  gamesCount: number;
+  publishedAt: number | null;
+  updatedAt: number;
+  createdAt: number;
+}
+
+export interface ContentPackGame {
+  id: string;
+  packId: string;
+  sortOrder: number;
+  title: string;
+  redPlayer: string;
+  blackPlayer: string;
+  event: string;
+  opening: string;
+  result: string;
+  fingerprint: string;
+  pgnText: string;
+  createdAt: number;
+}
+
+export interface CreateContentPackPayload {
+  slug: string;
+  title: string;
+  subtitle?: string;
+  description?: string;
+  category: PackCategory;
+  tier: PackTier;
+  status?: PackStatus;
+  tags?: string[];
+}
+
+export interface ImportPackGamesResponse {
+  importedCount: number;
+  skippedDuplicateCount: number;
+  totalGamesCount: number;
+}
+
+export type PuzzleCategory = 'tactics' | 'ancient' | 'endgame';
+export type PuzzleDifficulty = '基础' | '进阶' | '高难' | '宗师';
+export type PuzzleSideToMove = 'red' | 'black';
+
+export interface PuzzlePoolItem {
+  id: string;
+  title: string;
+  category: PuzzleCategory;
+  difficulty: PuzzleDifficulty;
+  stars: number;
+  sourceLabel: string;
+  fen: string;
+  sideToMove: PuzzleSideToMove;
+  solutionIccs: string[];
+  hint: string;
+  enabled: boolean;
+  fingerprint: string;
+  createdAt: number;
+}
+
+export interface ImportPuzzlePoolInputItem {
+  title: string;
+  category?: string;
+  difficulty?: string;
+  stars?: number;
+  fen: string;
+  sideToMove?: PuzzleSideToMove;
+  solutionIccs: string[];
+  hint?: string;
+  sourceLabel?: string;
+}
+
+export interface ImportPuzzlePoolResponse {
+  importedCount: number;
+  skippedDuplicateCount: number;
+  invalidCount: number;
+  enabledPoolCount: number;
+  totalPoolCount: number;
+}
+
+export interface DailyPuzzleOverride {
+  id: string;
+  puzzleDate: string; // YYYY-MM-DD (UTC+8)
+  title: string;
+  category: PuzzleCategory;
+  difficulty: PuzzleDifficulty;
+  stars: number;
+  sourceLabel: string;
+  status: 'published' | 'draft';
+  fen: string;
+  sideToMove: PuzzleSideToMove;
+  solutionIccs: string[];
+  hint: string;
+  updatedAt: number;
+}
+
+export interface UpsertDailyPuzzlePayload {
+  puzzleDate: string;
+  title: string;
+  category: PuzzleCategory;
+  difficulty: PuzzleDifficulty;
+  stars: number;
+  sourceLabel: string;
+  status: 'published' | 'draft';
+  fen: string;
+  sideToMove: PuzzleSideToMove;
+  solutionIccs: string[];
+  hint: string;
+}
+
+export interface DailyPuzzleResolution {
+  date: string;
+  hitSource: 'override' | 'pool_rotation' | 'client_fallback';
+  algorithmSeed: string;
+  dayIndex: number;
+  poolSlotIndex: number | null;
+  enabledPoolSize: number;
+  puzzle: {
+    id: string;
+    title: string;
+    category: PuzzleCategory;
+    difficulty: PuzzleDifficulty;
+    stars: number;
+    sourceLabel: string;
+    fen: string;
+    sideToMove: PuzzleSideToMove;
+    solutionIccs: string[];
+    hint: string;
+  };
+}
+
 export interface AuditLogEntry {
   id: number;
   createdAt: number;
@@ -181,7 +328,8 @@ export type AuditCategory =
   | 'entitlement'
   | 'risk'
   | 'redeem'
-  | 'sync';
+  | 'sync'
+  | 'content';
 
 export interface ToastItem {
   id: string;
@@ -199,3 +347,4 @@ export interface BatchSummary {
   latestCreatedAt: number;
   expiresAt: number | null;
 }
+

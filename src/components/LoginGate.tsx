@@ -26,7 +26,7 @@ export function LoginGate({
     e.preventDefault();
     const cleaned = token.trim();
     if (!cleaned) {
-      setError('请输入管理员密钥 (XQS_ADMIN_TOKEN)');
+      setError('请输入管理员密钥');
       return;
     }
     setError('');
@@ -86,16 +86,13 @@ export function LoginGate({
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
-              <div className="flex items-baseline justify-between mb-1.5">
+              <div className="mb-1.5">
                 <label
                   htmlFor="admin-token-input"
-                  className="text-[12px] font-medium text-[var(--xq-text-secondary)]"
+                  className="block text-[12px] font-medium text-[var(--xq-text-secondary)]"
                 >
                   管理员密钥
                 </label>
-                <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
-                  XQS_ADMIN_TOKEN
-                </span>
               </div>
               <div className="relative">
                 <input

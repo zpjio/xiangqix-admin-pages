@@ -249,6 +249,44 @@ export function OverviewView({
               />
             </div>
           </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab('content')}
+            className="text-left col-span-2 lg:col-span-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div>
+              <div className="text-[12px] text-[var(--xq-text-muted)]">
+                内容与谱包发布
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <span className="text-[13px] text-[var(--xq-text-secondary)]">
+                  已发布谱包{' '}
+                  <strong className="font-mono-num text-[20px] font-semibold text-[var(--xq-text-primary)]">
+                    {overview.publishedPacks ?? 0}
+                  </strong>
+                </span>
+                <span aria-hidden="true" className="text-[var(--xq-text-muted)]">·</span>
+                <span className="text-[13px] text-[var(--xq-text-secondary)]">
+                  轮播题库{' '}
+                  <strong className="font-mono-num text-[20px] font-semibold text-[var(--xq-jade)]">
+                    {overview.enabledPoolPuzzles ?? 0}
+                  </strong>
+                </span>
+                <span aria-hidden="true" className="text-[var(--xq-text-muted)]">·</span>
+                <span className="text-[13px] text-[var(--xq-text-secondary)]">
+                  节日特辑{' '}
+                  <strong className="font-mono-num text-[20px] font-semibold text-[var(--xq-amber)]">
+                    {overview.publishedDailyPuzzles ?? 0}
+                  </strong>
+                </span>
+              </div>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--xq-accent)] whitespace-nowrap shrink-0">
+              <span>进入内容发布工作台</span>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+            </div>
+          </button>
         </div>
       </section>
 

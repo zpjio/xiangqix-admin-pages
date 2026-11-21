@@ -20,6 +20,7 @@ const CATEGORY_OPTIONS: { id: AuditCategory; label: string }[] = [
   { id: 'risk', label: '账号风控' },
   { id: 'redeem', label: '兑换码' },
   { id: 'sync', label: '云数据' },
+  { id: 'content', label: '内容发布' },
 ];
 
 export function AuditLogsView({

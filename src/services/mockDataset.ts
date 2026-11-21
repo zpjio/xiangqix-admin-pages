@@ -1,7 +1,12 @@
+import { computePuzzleFingerprint, getTodayIsoUtc8, splitMultiGamePgn } from '../lib/adminLogic';
 import type {
   AdminFeatures,
   AdminUserSummary,
   AuditLogEntry,
+  ContentPack,
+  ContentPackGame,
+  DailyPuzzleOverride,
+  PuzzlePoolItem,
   RedeemCodeRecord,
   RedemptionRecord,
   SyncRecordDetail,
@@ -28,6 +33,10 @@ export interface MockState {
   redemptions: RedemptionRecord[];
   syncRecords: SyncRecordDetail[];
   auditLogs: AuditLogEntry[];
+  contentPacks: ContentPack[];
+  packGamesByPackId: Record<string, ContentPackGame[]>;
+  puzzlePool: PuzzlePoolItem[];
+  dailyPuzzles: DailyPuzzleOverride[];
   nextAuditId: number;
   failedLoginAttempts: number;
   lockedUntil: number | null;
@@ -607,6 +616,253 @@ export function createInitialMockState(now = Date.now()): MockState {
     },
   ];
 
+  const pack1SamplePgn = `[Event "橘中秘 · 顺炮直车对横车"]
+[Red "橘中秘古谱"]
+[Black "顺炮应对谱"]
+[Result "1-0"]
+[Opening "中炮对顺炮"]
+1. h2e2 h7e7 2. h0g2 h9g7 3. i0h0 i9h9 4. g3g4 c6c5 5. h0h4
+
+[Event "橘中秘 · 顺炮横车对直车弃马十三着"]
+[Red "橘中秘古谱"]
+[Black "古谱防御方"]
+[Result "1-0"]
+[Opening "顺炮横车破直车"]
+1. h2e2 h7e7 2. h0g2 h9g7 3. i0i1 a9a8 4. i1d1 a8d8 5. d1d7`;
+
+  const pack2SamplePgn = `[Event "梅花谱 · 屏风马破当头炮第一局"]
+[Red "当头炮方"]
+[Black "王再越 · 屏风马"]
+[Result "0-1"]
+[Opening "中炮对屏风马"]
+1. h2e2 h9g7 2. h0g2 b9c7 3. i0h0 i9h9 4. c3c4 c6c5 5. b0c2`;
+
+  const pack1Parsed = splitMultiGamePgn(pack1SamplePgn);
+  const pack2Parsed = splitMultiGamePgn(pack2SamplePgn);
+
+  const packGamesByPackId: Record<string, ContentPackGame[]> = {
+    pack_juzhongmi_2026: pack1Parsed.map((g, idx) => ({
+      id: `pg_jzm_${idx + 1}`,
+      packId: 'pack_juzhongmi_2026',
+      sortOrder: idx + 1,
+      title: g.title,
+      redPlayer: g.redPlayer,
+      blackPlayer: g.blackPlayer,
+      event: g.event,
+      result: g.result,
+      opening: g.opening,
+      pgnText: g.pgnText,
+      fingerprint: g.fingerprint,
+      createdAt: now - (20 - idx) * DAY,
+    })),
+    pack_meihuapu_2026: pack2Parsed.map((g, idx) => ({
+      id: `pg_mhp_${idx + 1}`,
+      packId: 'pack_meihuapu_2026',
+      sortOrder: idx + 1,
+      title: g.title,
+      redPlayer: g.redPlayer,
+      blackPlayer: g.blackPlayer,
+      event: g.event,
+      result: g.result,
+      opening: g.opening,
+      pgnText: g.pgnText,
+      fingerprint: g.fingerprint,
+      createdAt: now - 14 * DAY,
+    })),
+    pack_national_rapid_2026: [],
+  };
+
+  const contentPacks: ContentPack[] = [
+    {
+      id: 'pack_juzhongmi_2026',
+      slug: 'classic-juzhongmi-selected',
+      title: '橘中秘 · 全局得先与弃子攻杀精编',
+      subtitle: '明代朱晋桢传世古谱 · 顺炮与列手炮攻杀典范',
+      description: '收录《橘中秘》顺炮直车对横车、弃马十三着等核心全局谱，客户端支持按需增量拉取与本地解谱复盘。',
+      category: 'classic',
+      tier: 'free',
+      version: 3,
+      gamesCount: packGamesByPackId.pack_juzhongmi_2026.length,
+      status: 'published',
+      tags: ['橘中秘', '顺炮', '古谱攻杀'],
+      publishedAt: now - 15 * DAY,
+      updatedAt: now - 2 * DAY,
+      createdAt: now - 25 * DAY,
+    },
+    {
+      id: 'pack_meihuapu_2026',
+      slug: 'classic-meihuapu-screen-horse',
+      title: '梅花谱 · 屏风马破当头炮深度精解',
+      subtitle: '清代王再越著 · 柔克刚防守反击体系',
+      description: '系统拆解屏风马双炮过河、左马盘河等经典应着，适合进阶棋友专项研习中局反先技战术。',
+      category: 'opening',
+      tier: 'member',
+      version: 2,
+      gamesCount: packGamesByPackId.pack_meihuapu_2026.length,
+      status: 'published',
+      tags: ['梅花谱', '屏风马', '会员专享'],
+      publishedAt: now - 10 * DAY,
+      updatedAt: now - 5 * DAY,
+      createdAt: now - 18 * DAY,
+    },
+    {
+      id: 'pack_national_rapid_2026',
+      slug: 'tournament-2026-autumn-rapid',
+      title: '2026 全国象棋大师快棋锦标赛精选集',
+      subtitle: '待导入终审 PGN 棋谱后上线',
+      description: '汇集本年度甲级联赛及快棋锦标赛高水平对抗，正在整理终局杀法注释。',
+      category: 'tournament',
+      tier: 'member',
+      version: 1,
+      gamesCount: 0,
+      status: 'draft',
+      tags: ['大师赛', '快棋', '2026赛季'],
+      publishedAt: null,
+      updatedAt: now - 1 * DAY,
+      createdAt: now - 3 * DAY,
+    },
+  ];
+
+  const rawPoolSeeds: Array<Omit<PuzzlePoolItem, 'id' | 'fingerprint' | 'createdAt'>> = [
+    {
+      title: '古谱名局 · 双车错底线绝杀',
+      category: 'tactics',
+      difficulty: '基础',
+      stars: 2,
+      fen: '3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['c6c9'],
+      hint: '观察黑方双士阻塞肋道，红前车直插底线成杀。',
+      sourceLabel: '象棋X基础杀法题库',
+      enabled: true,
+    },
+    {
+      title: '实战巧杀 · 铁门栓中路破城',
+      category: 'tactics',
+      difficulty: '基础',
+      stars: 2,
+      fen: '3ak4/4a4/9/9/9/9/9/4C4/3R5/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['d1d9'],
+      hint: '中炮镇守五路，红车直沉底线形成铁门栓。',
+      sourceLabel: '象棋X实战杀法精粹',
+      enabled: true,
+    },
+    {
+      title: '中局战术 · 卧槽马挂角催杀',
+      category: 'tactics',
+      difficulty: '进阶',
+      stars: 3,
+      fen: '3k5/4a4/9/3N5/9/9/9/9/9/3RK4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['d6c8'],
+      hint: '红车占领四路肋道，跃马卧槽令黑将无路可逃。',
+      sourceLabel: '适情雅趣 · 卷一',
+      enabled: true,
+    },
+    {
+      title: '古谱残局 · 重炮一线连杀',
+      category: 'ancient',
+      difficulty: '进阶',
+      stars: 3,
+      fen: '4k4/4a4/9/9/9/9/4C4/9/2C6/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['c1e1'],
+      hint: '后炮平中借前炮作炮架，双炮重叠成杀。',
+      sourceLabel: '橘中秘 · 残局谱',
+      enabled: true,
+    },
+    {
+      title: '马后炮精要 · 进车锁喉成杀',
+      category: 'endgame',
+      difficulty: '高难',
+      stars: 4,
+      fen: '4k4/9/4N4/9/9/9/9/4C4/3R5/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['d1d9'],
+      hint: '心窝马控住黑将左右两侧，红车沉底绝杀。',
+      sourceLabel: '百局象棋谱精编',
+      enabled: true,
+    },
+    {
+      title: '海底捞月 · 沉底车胁士绝杀',
+      category: 'endgame',
+      difficulty: '高难',
+      stars: 4,
+      fen: '3ak4/9/4K4/9/9/9/9/9/5R3/9 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['f1f9'],
+      hint: '红帅占中助阵，六路车直驱九路底线。',
+      sourceLabel: '渊深海阔残局选',
+      enabled: true,
+    },
+    {
+      title: '侧面虎杀法 · 进车卡位绝杀',
+      category: 'tactics',
+      difficulty: '进阶',
+      stars: 3,
+      fen: '4k4/4a4/4K4/9/9/9/9/9/3R5/9 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['d1d9'],
+      hint: '借帅力封锁五路，红车沉底一击制胜。',
+      sourceLabel: '烂柯神机题库池',
+      enabled: true,
+    },
+    {
+      title: '八角马定式 · 跃马挂角锁将',
+      category: 'ancient',
+      difficulty: '宗师',
+      stars: 5,
+      fen: '4k4/4a4/9/4N4/9/9/9/9/5R3/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['e6c7'],
+      hint: '跃马三路挂角，与六路车配合形成八角马定式杀。',
+      sourceLabel: '梦入神机 · 校订卷',
+      enabled: false,
+    },
+  ];
+
+  const puzzlePool: PuzzlePoolItem[] = rawPoolSeeds.map((item, idx) => ({
+    ...item,
+    id: `pool_2026_${String(idx + 1).padStart(3, '0')}`,
+    fingerprint: computePuzzleFingerprint(item.fen, item.solutionIccs),
+    createdAt: now - (30 - idx) * DAY,
+  }));
+
+  const todayIso = getTodayIsoUtc8(now);
+  const dailyPuzzles: DailyPuzzleOverride[] = [
+    {
+      id: 'dp_override_national_day',
+      puzzleDate: '2026-10-01',
+      title: '国庆特辑 · 七星聚会经典选段',
+      category: 'ancient',
+      difficulty: '宗师',
+      stars: 5,
+      fen: '3ak4/4a4/9/2R6/9/9/9/4C4/3R5/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['c6c9'],
+      hint: '国庆特别插播名局：前车沉底破士叫杀。',
+      sourceLabel: '四大名局 · 国庆特别排期',
+      status: 'published',
+      updatedAt: now - 3 * DAY,
+    },
+    {
+      id: 'dp_override_tournament_draft',
+      puzzleDate: todayIso,
+      title: '大师邀请赛休赛日特辑（草稿待审）',
+      category: 'tactics',
+      difficulty: '高难',
+      stars: 4,
+      fen: '4k4/9/4N4/9/9/9/9/4C4/3R5/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['d1d9'],
+      hint: '当前为草稿态，不会覆盖今日自动轮播题库池；切换为「已发布」后立即插播生效。',
+      sourceLabel: '2026大师赛专题组',
+      status: 'draft',
+      updatedAt: now - 4 * HOUR,
+    },
+  ];
+
   return {
     accessMode: 'public',
     wxConfigured: true,
@@ -631,6 +887,10 @@ export function createInitialMockState(now = Date.now()): MockState {
     redemptions,
     syncRecords,
     auditLogs,
+    contentPacks,
+    packGamesByPackId,
+    puzzlePool,
+    dailyPuzzles,
     nextAuditId: 1049,
     failedLoginAttempts: 0,
     lockedUntil: null,

@@ -1,0 +1,2320 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  Calendar,
+  CalendarPlus,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Eye,
+  FileJson,
+  FileUp,
+  Layers,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  addDaysToIsoDate,
+  getTodayIsoUtc8,
+  resolveDailyPuzzleForDate,
+} from '../lib/adminLogic';
+import { formatDateShort, formatDateTime } from '../lib/format';
+import { parseXiangqiGame } from '../lib/xiangqiPgn';
+import type { AdminApiClient } from '../services/adminApi';
+import type {
+  ContentPack,
+  ContentPackGame,
+  DailyPuzzleOverride,
+  DailyPuzzleResolution,
+  ImportPuzzlePoolInputItem,
+  PackCategory,
+  PackStatus,
+  PackTier,
+  PuzzleCategory,
+  PuzzleDifficulty,
+  PuzzlePoolItem,
+  PuzzleSideToMove,
+  ToastItem,
+} from '../types/admin';
+import { ConfirmDialog } from './ConfirmDialog';
+import { SelectDropdown, type SelectOption } from './SelectDropdown';
+import { XiangqiMiniBoard } from './XiangqiMiniBoard';
+
+type ContentSubView = 'pool' | 'overrides' | 'packs';
+
+interface ContentPublishingViewProps {
+  api: AdminApiClient;
+  refreshSignal: number;
+  onNotify: (message: string, tone?: ToastItem['tone']) => void;
+  onDataMutated: () => void;
+}
+
+interface BoardPreviewTarget {
+  title: string;
+  subtitle?: string;
+  hint?: string;
+  pgn?: string;
+  fen?: string;
+  moves?: string[];
+  redFallback?: string;
+  blackFallback?: string;
+}
+
+interface PendingConfirmState {
+  title: string;
+  description: string;
+  impacts?: string[];
+  danger?: boolean;
+  confirmLabel?: string;
+  action: () => Promise<void>;
+}
+
+const PACK_CATEGORY_OPTIONS: SelectOption<PackCategory>[] = [
+  { value: 'classic', label: '经典古谱', description: '橘中秘、梅花谱、适情雅趣等' },
+  { value: 'master', label: '名家精选', description: '全国冠军与特级大师代表局' },
+  { value: 'tournament', label: '大赛精讲', description: '象甲、碧桂园杯等巅峰赛事' },
+  { value: 'opening', label: '开局飞刀', description: '中炮、屏风马、仙人指路布局' },
+  { value: 'endgame', label: '实用残局', description: '车兵、马炮、双车例胜例和' },
+];
+
+const PACK_TIER_OPTIONS: SelectOption<PackTier>[] = [
+  { value: 'free', label: '免费开放', badgeText: '免费', badgeTone: 'jade' },
+  { value: 'member', label: '会员专享', badgeText: '会员', badgeTone: 'amber' },
+];
+
+const PUZZLE_CATEGORY_OPTIONS: SelectOption<PuzzleCategory>[] = [
+  { value: 'tactics', label: '战术杀法' },
+  { value: 'endgame', label: '实用残局' },
+  { value: 'ancient', label: '江湖古谱' },
+];
+
+const PUZZLE_DIFFICULTY_OPTIONS: SelectOption<PuzzleDifficulty>[] = [
+  { value: '基础', label: '基础' },
+  { value: '进阶', label: '进阶' },
+  { value: '高难', label: '高难' },
+  { value: '宗师', label: '宗师' },
+];
+
+const PUZZLE_STAR_OPTIONS: SelectOption<string>[] = [
+  { value: '1', label: '1 星 · 入门' },
+  { value: '2', label: '2 星 · 常规' },
+  { value: '3', label: '3 星 · 进阶' },
+  { value: '4', label: '4 星 · 挑战' },
+  { value: '5', label: '5 星 · 宗师' },
+];
+
+const PUZZLE_SIDE_OPTIONS: SelectOption<PuzzleSideToMove>[] = [
+  { value: 'red', label: '红先', badgeText: '红方', badgeTone: 'crimson' },
+  { value: 'black', label: '黑先', badgeText: '黑方', badgeTone: 'muted' },
+];
+
+const OVERRIDE_STATUS_OPTIONS: SelectOption<'published' | 'draft'>[] = [
+  { value: 'published', label: '已发布（当日优先生效）', badgeText: '生效', badgeTone: 'jade' },
+  { value: 'draft', label: '草稿（暂不覆盖轮播）', badgeText: '草稿', badgeTone: 'muted' },
+];
+
+const PACK_CATEGORY_LABEL: Record<PackCategory, string> = {
+  classic: '经典古谱',
+  master: '名家精选',
+  tournament: '大赛精讲',
+  opening: '开局飞刀',
+  endgame: '实用残局',
+};
+
+const PUZZLE_CATEGORY_LABEL: Record<PuzzleCategory, string> = {
+  tactics: '战术杀法',
+  endgame: '实用残局',
+  ancient: '江湖古谱',
+};
+
+const SAMPLE_POOL_JSON = JSON.stringify(
+  [
+    {
+      title: '双车错 · 闷宫绝杀',
+      category: 'tactics',
+      difficulty: '基础',
+      stars: 2,
+      fen: '3ak4/4a4/9/2R6/9/9/9/9/4R4/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['c6c9'],
+      hint: '左车直下底线控制将门，右车配合完成双车错。',
+      sourceLabel: '基础杀法 100 题',
+    },
+    {
+      title: '重炮绝杀 · 中路锁喉',
+      category: 'tactics',
+      difficulty: '进阶',
+      stars: 3,
+      fen: '4k4/4a4/9/9/9/9/4C4/9/3C5/4K4 w - - 0 1',
+      sideToMove: 'red',
+      solutionIccs: ['d1e1'],
+      hint: '底炮平中路构成重炮杀势，黑将无解。',
+      sourceLabel: '实用杀法精选',
+    },
+  ],
+  null,
+  2,
+);
+
+const SAMPLE_MULTI_PGN = `[Event "2026 全国象棋甲级联赛 · 经典名局"]
+[Red "王天一"]
+[Black "郑惟桐"]
+[Opening "仙人指路对卒底炮"]
+[Result "1-0"]
+1. g3g4 {兵三进一} h7e7 {炮8平5} 2. b0c2 {马八进七} b9c7 {马2进3} 3. a0b0 {车九平八} a9b9 {车1平2}
+
+[Event "橘中秘 · 顺炮直车破横车"]
+[Red "朱晋桢"]
+[Black "古谱定式"]
+[Opening "顺炮直车对横车"]
+[Result "1-0"]
+1. h2e2 {炮二平五} h7e7 {炮8平5} 2. h0g2 {马二进三} h9g7 {马8进7} 3. i0h0 {车一平二} i9i8 {车9进1}`;
+
+function parseIccsInput(raw: string): string[] {
+  return raw
+    .split(/[\s,，;；]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function formatPackStatus(status: PackStatus): { label: string; toneClass: string } {
+  if (status === 'published') {
+    return { label: '已发布', toneClass: 'text-[var(--xq-jade)] font-medium' };
+  }
+  if (status === 'archived') {
+    return { label: '已归档', toneClass: 'text-[var(--xq-text-muted)]' };
+  }
+  return { label: '草稿', toneClass: 'text-[var(--xq-amber)] font-medium' };
+}
+
+export function ContentPublishingView({
+  api,
+  refreshSignal,
+  onNotify,
+  onDataMutated,
+}: ContentPublishingViewProps) {
+  const todayIso = useMemo(() => getTodayIsoUtc8(), []);
+
+  // Sub-view navigation
+  const [subView, setSubView] = useState<ContentSubView>('pool');
+
+  // Core data state
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [poolItems, setPoolItems] = useState<PuzzlePoolItem[]>([]);
+  const [overrides, setOverrides] = useState<DailyPuzzleOverride[]>([]);
+  const [packs, setPacks] = useState<ContentPack[]>([]);
+
+  // 2-tier hit simulator state
+  const [previewDate, setPreviewDate] = useState<string>(todayIso);
+  const [liveResolution, setLiveResolution] = useState<DailyPuzzleResolution | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  // Pool filters & batch JSON import
+  const [poolQuery, setPoolQuery] = useState('');
+  const [poolStatusFilter, setPoolStatusFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
+  const [showPoolImporter, setShowPoolImporter] = useState(false);
+  const [poolJsonText, setPoolJsonText] = useState('');
+  const [importingPool, setImportingPool] = useState(false);
+
+  // Holiday override upsert form
+  const overrideFormRef = useRef<HTMLDivElement | null>(null);
+  const [dpDate, setDpDate] = useState<string>(todayIso);
+  const [dpTitle, setDpTitle] = useState('');
+  const [dpCategory, setDpCategory] = useState<PuzzleCategory>('tactics');
+  const [dpDifficulty, setDpDifficulty] = useState<PuzzleDifficulty>('进阶');
+  const [dpStars, setDpStars] = useState<string>('3');
+  const [dpSideToMove, setDpSideToMove] = useState<PuzzleSideToMove>('red');
+  const [dpStatus, setDpStatus] = useState<'published' | 'draft'>('published');
+  const [dpSourceLabel, setDpSourceLabel] = useState('节日/赛事特辑');
+  const [dpFen, setDpFen] = useState('3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4 w - - 0 1');
+  const [dpSolutionRaw, setDpSolutionRaw] = useState('c6c9');
+  const [dpHint, setDpHint] = useState('');
+  const [savingOverride, setSavingOverride] = useState(false);
+
+  // Content packs filters & creator
+  const [packQuery, setPackQuery] = useState('');
+  const [packTierFilter, setPackTierFilter] = useState<'all' | PackTier>('all');
+  const [showPackCreator, setShowPackCreator] = useState(false);
+  const [packSlug, setPackSlug] = useState('');
+  const [packTitle, setPackTitle] = useState('');
+  const [packSubtitle, setPackSubtitle] = useState('');
+  const [packCategory, setPackCategory] = useState<PackCategory>('classic');
+  const [packTier, setPackTier] = useState<PackTier>('free');
+  const [packDescription, setPackDescription] = useState('');
+  const [creatingPack, setCreatingPack] = useState(false);
+
+  // Pack games drawer
+  const [activePack, setActivePack] = useState<ContentPack | null>(null);
+  const [packGames, setPackGames] = useState<ContentPackGame[]>([]);
+  const [packGamesLoading, setPackGamesLoading] = useState(false);
+  const [pgnImportText, setPgnImportText] = useState('');
+  const [importingPgn, setImportingPgn] = useState(false);
+
+  // Board inspection modal & confirmation dialog
+  const [boardPreview, setBoardPreview] = useState<BoardPreviewTarget | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmState | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+
+  // Load all content publishing resources
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [poolRes, overridesRes, packsRes] = await Promise.all([
+        api.getPuzzlePool(),
+        api.getDailyPuzzles(),
+        api.getContentPacks(),
+      ]);
+      setPoolItems(poolRes.puzzles);
+      setOverrides(overridesRes.puzzles);
+      setPacks(packsRes.packs);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : '加载内容与谱包数据失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll, refreshSignal]);
+
+  // Escape key closes board preview modal or pack drawer
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (pendingConfirm) return;
+      if (boardPreview) {
+        setBoardPreview(null);
+      } else if (activePack) {
+        setActivePack(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [boardPreview, activePack, pendingConfirm]);
+
+  // Instant local 2-tier hit resolution + Live backend preview sync
+  const localResolution = useMemo(
+    () => resolveDailyPuzzleForDate(previewDate, poolItems, overrides),
+    [previewDate, poolItems, overrides],
+  );
+
+  useEffect(() => {
+    if (api.mode !== 'live') {
+      setLiveResolution(null);
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(previewDate)) return;
+    let cancelled = false;
+    setPreviewLoading(true);
+    api
+      .previewDailyPuzzleHit(previewDate)
+      .then((res) => {
+        if (!cancelled) setLiveResolution(res);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveResolution(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, previewDate, poolItems, overrides]);
+
+  const activeResolution = liveResolution || localResolution;
+
+  // 7-day rolling schedule strip starting from UTC+8 today
+  const sevenDaySchedule = useMemo(() => {
+    return Array.from({ length: 7 }, (_, offset) => {
+      const date = addDaysToIsoDate(todayIso, offset);
+      const res = resolveDailyPuzzleForDate(date, poolItems, overrides);
+      return { date, offset, res };
+    });
+  }, [todayIso, poolItems, overrides]);
+
+  // Dynamic jump chips for published holiday overrides (max 3)
+  const publishedOverrideChips = useMemo(
+    () =>
+      overrides
+        .filter((o) => o.status === 'published')
+        .sort((a, b) => a.puzzleDate.localeCompare(b.puzzleDate))
+        .slice(0, 3),
+    [overrides],
+  );
+
+  // Derived summary counts
+  const enabledPoolCount = useMemo(() => poolItems.filter((p) => p.enabled).length, [poolItems]);
+  const publishedOverridesCount = useMemo(
+    () => overrides.filter((o) => o.status === 'published').length,
+    [overrides],
+  );
+  const publishedPacksCount = useMemo(
+    () => packs.filter((p) => p.status === 'published').length,
+    [packs],
+  );
+
+  // Filtered pool items
+  const filteredPool = useMemo(() => {
+    const q = poolQuery.trim().toLowerCase();
+    return poolItems.filter((item) => {
+      if (poolStatusFilter === 'enabled' && !item.enabled) return false;
+      if (poolStatusFilter === 'disabled' && item.enabled) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.sourceLabel.toLowerCase().includes(q) ||
+        item.id.toLowerCase().includes(q) ||
+        item.solutionIccs.join(' ').toLowerCase().includes(q)
+      );
+    });
+  }, [poolItems, poolQuery, poolStatusFilter]);
+
+  // Filtered packs
+  const filteredPacks = useMemo(() => {
+    const q = packQuery.trim().toLowerCase();
+    return packs.filter((pack) => {
+      if (packTierFilter !== 'all' && pack.tier !== packTierFilter) return false;
+      if (!q) return true;
+      return (
+        pack.title.toLowerCase().includes(q) ||
+        pack.slug.toLowerCase().includes(q) ||
+        pack.subtitle.toLowerCase().includes(q) ||
+        pack.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [packs, packQuery, packTierFilter]);
+
+  // Live FEN & ICCS validation for Holiday Override form
+  const parsedOverrideSolution = useMemo(() => parseIccsInput(dpSolutionRaw), [dpSolutionRaw]);
+  const overrideFenCheck = useMemo(() => {
+    if (!dpFen.trim()) {
+      return { valid: false, error: '请输入初始局面 FEN 字符串', stepsCount: 0 };
+    }
+    const res = parseXiangqiGame({
+      fen: dpFen.trim(),
+      moves: parsedOverrideSolution,
+    });
+    return {
+      valid: res.valid && parsedOverrideSolution.length > 0,
+      error:
+        parsedOverrideSolution.length === 0
+          ? '请至少输入 1 步正解 ICCS 走法（如 c6c9）'
+          : res.error,
+      stepsCount: res.steps.length,
+    };
+  }, [dpFen, parsedOverrideSolution]);
+
+  // Execute confirmed action safely
+  const runConfirmedAction = async () => {
+    if (!pendingConfirm) return;
+    setConfirmLoading(true);
+    try {
+      await pendingConfirm.action();
+      setPendingConfirm(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '操作执行失败', 'error');
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
+
+  // --- Pool handlers ---
+  const handlePoolJsonFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setPoolJsonText(String(reader.result || ''));
+      onNotify(`已载入文件 ${file.name}，请核对后点击导入`, 'info');
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
+  };
+
+  const handleImportPool = async () => {
+    const raw = poolJsonText.trim();
+    if (!raw) {
+      onNotify('请先粘贴 JSON 题库数组或上传 .json 文件', 'warning');
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      onNotify('JSON 语法解析失败，请检查括号、引号与逗号格式', 'error');
+      return;
+    }
+    const list: ImportPuzzlePoolInputItem[] = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray((parsed as { puzzles?: unknown[] })?.puzzles)
+        ? ((parsed as { puzzles: ImportPuzzlePoolInputItem[] }).puzzles)
+        : [];
+    if (list.length === 0) {
+      onNotify('未检测到有效的题库数组（需为 [...] 或 { "puzzles": [...] }）', 'warning');
+      return;
+    }
+
+    setImportingPool(true);
+    try {
+      const res = await api.importPuzzlePool(list);
+      onNotify(
+        `批量导入完成：新增 ${res.importedCount} 题，重复跳过 ${res.skippedDuplicateCount} 题${res.invalidCount > 0 ? `，无效 ${res.invalidCount} 题` : ''}`,
+        res.importedCount > 0 ? 'success' : 'info',
+      );
+      setPoolJsonText('');
+      setShowPoolImporter(false);
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '导入题库池失败', 'error');
+    } finally {
+      setImportingPool(false);
+    }
+  };
+
+  const handleTogglePoolItem = async (item: PuzzlePoolItem) => {
+    try {
+      await api.updatePuzzlePoolItem(item.id, { enabled: !item.enabled });
+      onNotify(
+        !item.enabled ? `已恢复「${item.title}」参与每日自动轮播` : `已暂停「${item.title}」的轮播调度`,
+        'success',
+      );
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新题目轮播状态失败', 'error');
+    }
+  };
+
+  const requestDeletePoolItem = (item: PuzzlePoolItem) => {
+    setPendingConfirm({
+      title: '从轮播题库池删除题目',
+      description: `确认将「${item.title}」永久移出云端轮播题库池吗？`,
+      impacts: [
+        '删除后将从每日轮播队列中移除。',
+        '如需临时停用而不删数据，建议直接使用「暂停」操作。',
+      ],
+      danger: true,
+      confirmLabel: '确认删除',
+      action: async () => {
+        await api.deletePuzzlePoolItem(item.id);
+        onNotify(`已从题库池移除「${item.title}」`, 'success');
+        await loadAll();
+        onDataMutated();
+      },
+    });
+  };
+
+  // --- Override handlers ---
+  const handleJumpToOverrideForDate = (targetDate: string) => {
+    const existing = overrides.find((o) => o.puzzleDate === targetDate);
+    if (existing) {
+      fillOverrideFormFromRecord(existing);
+    } else {
+      setDpDate(targetDate);
+      setDpTitle('');
+      setDpSourceLabel('节日/赛事特辑');
+      setDpStatus('published');
+    }
+    setSubView('overrides');
+  };
+
+  const fillOverrideFormFromRecord = (rec: DailyPuzzleOverride) => {
+    setDpDate(rec.puzzleDate);
+    setDpTitle(rec.title);
+    setDpCategory(rec.category);
+    setDpDifficulty(rec.difficulty);
+    setDpStars(String(rec.stars));
+    setDpSideToMove(rec.sideToMove);
+    setDpStatus(rec.status);
+    setDpSourceLabel(rec.sourceLabel);
+    setDpFen(rec.fen);
+    setDpSolutionRaw(rec.solutionIccs.join(', '));
+    setDpHint(rec.hint);
+    overrideFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleCopyResolvedToOverrideForm = () => {
+    const res = resolveDailyPuzzleForDate(dpDate || todayIso, poolItems, overrides);
+    setDpTitle(`${res.puzzle.title}（特辑版）`);
+    setDpCategory(res.puzzle.category);
+    setDpDifficulty(res.puzzle.difficulty);
+    setDpStars(String(res.puzzle.stars));
+    setDpSideToMove(res.puzzle.sideToMove);
+    setDpFen(res.puzzle.fen);
+    setDpSolutionRaw(res.puzzle.solutionIccs.join(', '));
+    setDpHint(res.puzzle.hint);
+    onNotify(`已填入 ${res.date} 当前排期题作为模板`, 'info');
+  };
+
+  const handleUpsertOverride = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dpDate.trim())) {
+      onNotify('日期格式须为 YYYY-MM-DD', 'warning');
+      return;
+    }
+    if (!dpTitle.trim()) {
+      onNotify('请填写节日插播题目名称', 'warning');
+      return;
+    }
+    if (!overrideFenCheck.valid) {
+      onNotify(overrideFenCheck.error || 'FEN 局面或正解走法校验未通过，无法发布', 'error');
+      return;
+    }
+
+    setSavingOverride(true);
+    try {
+      await api.upsertDailyPuzzle({
+        puzzleDate: dpDate.trim(),
+        title: dpTitle.trim(),
+        category: dpCategory,
+        difficulty: dpDifficulty,
+        stars: Number(dpStars) || 3,
+        sourceLabel: dpSourceLabel.trim() || '节日/赛事特辑',
+        status: dpStatus,
+        fen: dpFen.trim(),
+        sideToMove: dpSideToMove,
+        solutionIccs: parsedOverrideSolution,
+        hint: dpHint.trim(),
+      });
+      onNotify(`已保存 ${dpDate.trim()} 节日插播覆盖题`, 'success');
+      setPreviewDate(dpDate.trim());
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '保存节日插播覆盖题失败', 'error');
+    } finally {
+      setSavingOverride(false);
+    }
+  };
+
+  const requestDeleteOverride = (rec: DailyPuzzleOverride) => {
+    setPendingConfirm({
+      title: '删除节日插播覆盖题',
+      description: `确认删除 ${rec.puzzleDate} 的指定插播题「${rec.title}」吗？`,
+      impacts: [
+        '删除后该日期将恢复题库池自动轮播。',
+      ],
+      danger: true,
+      confirmLabel: '确认删除',
+      action: async () => {
+        await api.deleteDailyPuzzle(rec.id);
+        onNotify(`已删除 ${rec.puzzleDate} 的插播覆盖题`, 'success');
+        await loadAll();
+        onDataMutated();
+      },
+    });
+  };
+
+  // --- Content pack handlers ---
+  const handleCreatePack = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!packSlug.trim() || !packTitle.trim()) {
+      onNotify('请填写谱包唯一标识 (slug) 与名称', 'warning');
+      return;
+    }
+    setCreatingPack(true);
+    try {
+      const { pack } = await api.createContentPack({
+        slug: packSlug.trim(),
+        title: packTitle.trim(),
+        subtitle: packSubtitle.trim(),
+        description: packDescription.trim(),
+        category: packCategory,
+        tier: packTier,
+      });
+      onNotify(`已创建草稿谱包「${pack.title}」，可立即导入 PGN 棋谱`, 'success');
+      setPackSlug('');
+      setPackTitle('');
+      setPackSubtitle('');
+      setPackDescription('');
+      setShowPackCreator(false);
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '创建谱包失败', 'error');
+    } finally {
+      setCreatingPack(false);
+    }
+  };
+
+  const handleTogglePackStatus = async (pack: ContentPack) => {
+    const nextStatus: PackStatus = pack.status === 'published' ? 'draft' : 'published';
+    if (nextStatus === 'published' && pack.gamesCount === 0) {
+      onNotify('当前谱包内尚无棋谱，建议先导入 PGN 后再上线发布', 'warning');
+      return;
+    }
+    try {
+      await api.updateContentPackStatus(pack.id, nextStatus);
+      onNotify(
+        nextStatus === 'published'
+          ? `谱包「${pack.title}」已发布上线（版本递增）`
+          : `谱包「${pack.title}」已下线转为草稿`,
+        'success',
+      );
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新谱包发布状态失败', 'error');
+    }
+  };
+
+  const requestDeletePack = (pack: ContentPack) => {
+    setPendingConfirm({
+      title: '删除官方精选谱包',
+      description: `确认永久删除谱包「${pack.title}」及其包含的 ${pack.gamesCount} 局棋谱吗？`,
+      impacts: [
+        `唯一标识 ${pack.slug} 将被移除，客户端精选库不再下发该谱包。`,
+        '如仅需临时停止对外分发，可选择「下线」转为草稿。',
+      ],
+      danger: true,
+      confirmLabel: '确认删除谱包',
+      action: async () => {
+        await api.deleteContentPack(pack.id);
+        if (activePack?.id === pack.id) setActivePack(null);
+        onNotify(`已删除谱包「${pack.title}」`, 'success');
+        await loadAll();
+        onDataMutated();
+      },
+    });
+  };
+
+  // --- Pack games drawer handlers ---
+  const openPackDrawer = async (pack: ContentPack) => {
+    setActivePack(pack);
+    setPgnImportText('');
+    setPackGamesLoading(true);
+    try {
+      const res = await api.getPackGames(pack.id);
+      setPackGames(res.games);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '加载谱包棋谱失败', 'error');
+      setPackGames([]);
+    } finally {
+      setPackGamesLoading(false);
+    }
+  };
+
+  const handlePgnFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setPgnImportText(String(reader.result || ''));
+      onNotify(`已载入 PGN 文件 ${file.name}`, 'info');
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
+  };
+
+  const handleImportPackGames = async () => {
+    if (!activePack) return;
+    if (!pgnImportText.trim()) {
+      onNotify('请先粘贴或上传 PGN 棋谱文本', 'warning');
+      return;
+    }
+    setImportingPgn(true);
+    try {
+      const res = await api.importPackGames(activePack.id, { pgnText: pgnImportText });
+      onNotify(
+        `导入完成：新增 ${res.importedCount} 局，去重跳过 ${res.skippedDuplicateCount} 局，谱包共 ${res.totalGamesCount} 局`,
+        res.importedCount > 0 ? 'success' : 'info',
+      );
+      setPgnImportText('');
+      const [gamesRes] = await Promise.all([api.getPackGames(activePack.id), loadAll()]);
+      setPackGames(gamesRes.games);
+      setActivePack((prev) =>
+        prev
+          ? {
+              ...prev,
+              gamesCount: res.totalGamesCount,
+              version: res.importedCount > 0 ? prev.version + 1 : prev.version,
+            }
+          : null,
+      );
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '批量导入 PGN 失败', 'error');
+    } finally {
+      setImportingPgn(false);
+    }
+  };
+
+  const requestDeletePackGame = (game: ContentPackGame) => {
+    if (!activePack) return;
+    const packId = activePack.id;
+    setPendingConfirm({
+      title: '移除谱包内棋谱',
+      description: `确认从「${activePack.title}」中移除棋谱「${game.title}」吗？`,
+      impacts: ['移除后谱包版本号将递增，客户端增量拉取时会同步更新。'],
+      danger: true,
+      confirmLabel: '确认移除',
+      action: async () => {
+        await api.deletePackGame(packId, game.id);
+        onNotify(`已移除棋谱「${game.title}」`, 'success');
+        const [gamesRes] = await Promise.all([api.getPackGames(packId), loadAll()]);
+        setPackGames(gamesRes.games);
+        setActivePack((prev) =>
+          prev
+            ? { ...prev, gamesCount: gamesRes.games.length, version: prev.version + 1 }
+            : null,
+        );
+        onDataMutated();
+      },
+    });
+  };
+
+  const hitBadgeMeta = useMemo(() => {
+    if (activeResolution.hitSource === 'override') {
+      return {
+        label: '优先级 1 · 节日插播覆盖',
+        toneClass: 'text-[var(--xq-amber)] bg-[var(--xq-amber-soft)] border-[var(--xq-amber)]/30',
+      };
+    }
+    if (activeResolution.hitSource === 'pool_rotation') {
+      return {
+        label: `优先级 2 · 题库池轮播 · 槽位 #${(activeResolution.poolSlotIndex ?? 0) + 1}/${activeResolution.enabledPoolSize}`,
+        toneClass: 'text-[var(--xq-jade)] bg-[var(--xq-jade-soft)] border-[var(--xq-jade)]/30',
+      };
+    }
+    return {
+      label: '默认兜底',
+      toneClass:
+        'text-[var(--xq-text-muted)] bg-[var(--xq-bg-elevated)] border-[var(--xq-border-strong)]',
+    };
+  }, [activeResolution]);
+
+  return (
+    <div className="space-y-5">
+      {/* Top segmented workbench switcher & inline summary counts */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--xq-border)] pb-3.5">
+        <div
+          role="tablist"
+          aria-label="内容与谱包发布子视图"
+          className="inline-flex w-full sm:w-auto rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-1"
+        >
+          {(
+            [
+              {
+                key: 'pool',
+                label: '轮播题库池',
+                count: `${enabledPoolCount}/${poolItems.length}`,
+                icon: Layers,
+              },
+              {
+                key: 'overrides',
+                label: '节日插播',
+                count: String(publishedOverridesCount),
+                icon: Calendar,
+              },
+              {
+                key: 'packs',
+                label: '官方谱包',
+                count: `${publishedPacksCount}/${packs.length}`,
+                icon: BookOpen,
+              },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = subView === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSubView(tab.key)}
+                className={`flex flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[13px] font-medium transition-colors whitespace-nowrap min-h-[40px] md:min-h-[34px] ${
+                  active
+                    ? 'bg-[var(--xq-accent-bg)] text-[var(--xq-accent-fg)]'
+                    : 'text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{tab.label}</span>
+                <span
+                  className={`font-mono-num text-[11px] ${
+                    active ? 'opacity-85' : 'text-[var(--xq-text-muted)]'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[var(--xq-text-muted)]">
+          <span>
+            基准时区 <span className="font-mono-num text-[var(--xq-text-secondary)]">UTC+8</span>
+          </span>
+          <span>
+            今日 <span className="font-mono-num text-[var(--xq-text-secondary)]">{todayIso}</span>
+          </span>
+          <span>
+            轮播容量{' '}
+            <span className="font-mono-num text-[var(--xq-text-primary)] font-medium">
+              {enabledPoolCount} 天不重样
+            </span>
+          </span>
+        </div>
+      </div>
+
+      {/* Error banner */}
+      {loadError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] px-4 py-3 text-[13px] text-[var(--xq-crimson)]">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadAll}
+            className="min-h-[36px] rounded-md border border-[var(--xq-crimson)]/40 px-3 py-1 text-[12px] font-medium hover:bg-[var(--xq-crimson)]/10 whitespace-nowrap shrink-0"
+          >
+            重新加载
+          </button>
+        </div>
+      )}
+
+      {/* ==================== TAB 1: PUZZLE POOL & 2-TIER SCHEDULE ==================== */}
+      {subView === 'pool' && (
+        <div className="space-y-5">
+          {/* 2-Tier Hit Simulator + 7-Day Rolling Schedule Strip */}
+          <section className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-[var(--xq-border)] px-4 py-3.5 sm:px-5">
+              <h3 className="text-[14px] font-semibold text-[var(--xq-text-primary)]">
+                每日一局 · 排期预览
+              </h3>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  value={previewDate}
+                  onChange={(e) => e.target.value && setPreviewDate(e.target.value)}
+                  aria-label="选择校验日期"
+                  className="font-mono-num min-h-[40px] md:min-h-[34px] rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPreviewDate(todayIso)}
+                  className={`min-h-[40px] md:min-h-[34px] rounded-lg border px-2.5 text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    previewDate === todayIso
+                      ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]'
+                      : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-border-strong)]'
+                  }`}
+                >
+                  今天
+                </button>
+                {publishedOverrideChips.map((ov) => (
+                  <button
+                    key={ov.id}
+                    type="button"
+                    onClick={() => setPreviewDate(ov.puzzleDate)}
+                    className={`font-mono-num min-h-[40px] md:min-h-[34px] rounded-lg border px-2.5 text-[12px] transition-colors whitespace-nowrap shrink-0 ${
+                      previewDate === ov.puzzleDate
+                        ? 'border-[var(--xq-amber)] bg-[var(--xq-amber-soft)] text-[var(--xq-amber)] font-medium'
+                        : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-amber)]/60'
+                    }`}
+                  >
+                    特辑 {ov.puzzleDate.slice(5)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 7-day rolling strip */}
+            <div className="grid grid-cols-7 divide-x divide-[var(--xq-border)] border-b border-[var(--xq-border)] overflow-x-auto">
+              {sevenDaySchedule.map(({ date, offset, res }) => {
+                const selected = previewDate === date;
+                const shortSource =
+                  res.hitSource === 'override'
+                    ? '特辑'
+                    : res.hitSource === 'pool_rotation'
+                      ? `#${(res.poolSlotIndex ?? 0) + 1}`
+                      : '兜底';
+                return (
+                  <button
+                    key={date}
+                    type="button"
+                    onClick={() => setPreviewDate(date)}
+                    className={`min-w-[82px] px-2.5 py-2.5 text-left transition-colors ${
+                      selected
+                        ? 'bg-[var(--xq-accent-soft)]'
+                        : 'bg-[var(--xq-bg-surface)] hover:bg-[var(--xq-bg-elevated)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`font-mono-num text-[11px] ${
+                          selected
+                            ? 'font-semibold text-[var(--xq-accent)]'
+                            : 'text-[var(--xq-text-muted)]'
+                        }`}
+                      >
+                        {offset === 0 ? '今日' : date.slice(5)}
+                      </span>
+                      <span
+                        className={`font-mono-num text-[10px] font-medium ${
+                          res.hitSource === 'override'
+                            ? 'text-[var(--xq-amber)]'
+                            : res.hitSource === 'pool_rotation'
+                              ? 'text-[var(--xq-jade)]'
+                              : 'text-[var(--xq-text-muted)]'
+                        }`}
+                      >
+                        {shortSource}
+                      </span>
+                    </div>
+                    <p className="mt-1 truncate text-[12px] font-medium text-[var(--xq-text-primary)]">
+                      {res.puzzle.title}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected day hit detail row */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3.5 sm:px-5">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium ${hitBadgeMeta.toneClass}`}
+                  >
+                    {previewLoading ? '实时接口核验中…' : hitBadgeMeta.label}
+                  </span>
+                  <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+                    {activeResolution.date}
+                  </span>
+                  <span className="text-[12px] text-[var(--xq-text-muted)]">
+                    · {PUZZLE_CATEGORY_LABEL[activeResolution.puzzle.category]} ·{' '}
+                    {activeResolution.puzzle.difficulty} {activeResolution.puzzle.stars}星
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <span className="text-[15px] font-semibold text-[var(--xq-text-primary)]">
+                    {activeResolution.puzzle.title}
+                  </span>
+                  <span className="font-mono-num text-[12px] text-[var(--xq-text-secondary)]">
+                    正解：{activeResolution.puzzle.solutionIccs.join(' → ')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBoardPreview({
+                      title: `${activeResolution.date} · ${activeResolution.puzzle.title}`,
+                      subtitle: `${hitBadgeMeta.label} · ${activeResolution.puzzle.sourceLabel}`,
+                      hint: activeResolution.puzzle.hint,
+                      fen: activeResolution.puzzle.fen,
+                      moves: activeResolution.puzzle.solutionIccs,
+                    })
+                  }
+                  className="inline-flex min-h-[44px] md:min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-1.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  盘面推演
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleJumpToOverrideForDate(activeResolution.date)}
+                  className="inline-flex min-h-[44px] md:min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3 py-1.5 text-[12px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 transition-all whitespace-nowrap shrink-0"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" />
+                  此日插播特辑
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Pool list & collapsible JSON importer */}
+          <section className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden">
+            {/* Toolbar */}
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between border-b border-[var(--xq-border)] px-4 py-3.5 sm:px-5">
+              <div className="flex flex-1 flex-col sm:flex-row sm:items-center gap-2.5">
+                <div className="relative flex-1 max-w-sm">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--xq-text-muted)]" />
+                  <input
+                    type="text"
+                    value={poolQuery}
+                    onChange={(e) => setPoolQuery(e.target.value)}
+                    placeholder="搜索题目名称、来源、ICCS 走法..."
+                    className="min-h-[42px] md:min-h-[36px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-9 pr-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div className="inline-flex rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5 self-start">
+                  {(
+                    [
+                      { key: 'all', label: `全部 ${poolItems.length}` },
+                      { key: 'enabled', label: `轮播中 ${enabledPoolCount}` },
+                      {
+                        key: 'disabled',
+                        label: `已暂停 ${poolItems.length - enabledPoolCount}`,
+                      },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setPoolStatusFilter(f.key)}
+                      className={`font-mono-num min-h-[36px] md:min-h-[30px] rounded-md px-2.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
+                        poolStatusFilter === f.key
+                          ? 'bg-[var(--xq-bg-surface)] text-[var(--xq-text-primary)] shadow-xs'
+                          : 'text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowPoolImporter((v) => !v)}
+                className="inline-flex min-h-[44px] md:min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-2 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 transition-all whitespace-nowrap shrink-0"
+              >
+                <FileJson className="h-4 w-4" />
+                批量导入题库 JSON
+                {showPoolImporter ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+
+            {/* Collapsible JSON batch importer */}
+            {showPoolImporter && (
+              <div className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/70 px-4 py-4 sm:px-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[12px] text-[var(--xq-text-secondary)]">
+                    支持批量导入题库 JSON，重复题目将自动跳过。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPoolJsonText(SAMPLE_POOL_JSON)}
+                      className="min-h-[36px] rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] whitespace-nowrap"
+                    >
+                      填入示例 JSON
+                    </button>
+                    <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] whitespace-nowrap">
+                      <FileUp className="h-3.5 w-3.5" />
+                      选择 .json 文件
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={handlePoolJsonFile}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <textarea
+                  rows={6}
+                  value={poolJsonText}
+                  onChange={(e) => setPoolJsonText(e.target.value)}
+                  placeholder='[{"title":"双车错杀","category":"tactics","difficulty":"基础","stars":2,"fen":"...","sideToMove":"red","solutionIccs":["c6c9"],"hint":"..."}]'
+                  className="font-mono-num w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] p-3 text-[12px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPoolImporter(false)}
+                    className="min-h-[40px] md:min-h-[36px] rounded-lg border border-[var(--xq-border-strong)] px-3.5 text-[13px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] whitespace-nowrap"
+                  >
+                    收起
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleImportPool}
+                    disabled={importingPool}
+                    className="inline-flex min-h-[40px] md:min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-4 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    {importingPool ? '导入校验中...' : '校验并导入题库池'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Loading skeletons */}
+            {loading ? (
+              <div className="divide-y divide-[var(--xq-border)] p-4 sm:p-5 space-y-3">
+                {[1, 2, 3, 4].map((n) => (
+                  <div
+                    key={n}
+                    className="h-12 rounded-lg bg-[var(--xq-bg-elevated)]/70 animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : filteredPool.length === 0 ? (
+              <div className="px-4 py-12 text-center text-[13px] text-[var(--xq-text-muted)]">
+                {poolItems.length === 0
+                  ? '云端轮播题库池为空，请点击上方「批量导入题库 JSON」入库。'
+                  : '未匹配到符合当前搜索或筛选条件的题库记录。'}
+              </div>
+            ) : (
+              <>
+                {/* Desktop table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/60 text-[12px] font-medium text-[var(--xq-text-muted)]">
+                        <th className="py-2.5 pl-5 pr-3">题目名称 / 来源</th>
+                        <th className="px-3 py-2.5">分类与难度</th>
+                        <th className="px-3 py-2.5">正解序列 (ICCS)</th>
+                        <th className="px-3 py-2.5">轮播状态</th>
+                        <th className="py-2.5 pl-3 pr-5 text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--xq-border)] text-[13px]">
+                      {filteredPool.map((item) => (
+                        <tr
+                          key={item.id}
+                          className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors"
+                        >
+                          <td className="py-3 pl-5 pr-3 max-w-[280px]">
+                            <div className="font-medium text-[var(--xq-text-primary)] truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-[12px] text-[var(--xq-text-muted)] truncate mt-0.5">
+                              {item.sourceLabel}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span className="text-[var(--xq-text-primary)]">
+                              {PUZZLE_CATEGORY_LABEL[item.category]}
+                            </span>
+                            <span className="ml-2 font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+                              {item.difficulty} · {item.stars}星
+                            </span>
+                          </td>
+                          <td className="px-3 py-3">
+                            <span className="font-mono-num text-[12px] text-[var(--xq-text-secondary)]">
+                              {item.solutionIccs.join(' → ')}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span
+                              className={
+                                item.enabled
+                                  ? 'text-[var(--xq-jade)] font-medium'
+                                  : 'text-[var(--xq-text-muted)]'
+                              }
+                            >
+                              {item.enabled ? '轮播中' : '已暂停'}
+                            </span>
+                          </td>
+                          <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBoardPreview({
+                                    title: item.title,
+                                    subtitle: `${PUZZLE_CATEGORY_LABEL[item.category]} · ${item.difficulty} ${item.stars}星 · ${item.sourceLabel}`,
+                                    hint: item.hint,
+                                    fen: item.fen,
+                                    moves: item.solutionIccs,
+                                  })
+                                }
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] transition-colors whitespace-nowrap"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                推演
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePoolItem(item)}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] hover:border-[var(--xq-border-strong)] transition-colors whitespace-nowrap"
+                              >
+                                {item.enabled ? (
+                                  <>
+                                    <Pause className="h-3.5 w-3.5" />
+                                    暂停
+                                  </>
+                                ) : (
+                                  <>
+                                    <Play className="h-3.5 w-3.5" />
+                                    启用
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeletePoolItem(item)}
+                                aria-label={`删除题目 ${item.title}`}
+                                className="inline-flex min-h-[32px] items-center justify-center rounded-md border border-[var(--xq-border)] px-2 text-[var(--xq-text-muted)] hover:border-[var(--xq-crimson)]/50 hover:text-[var(--xq-crimson)] transition-colors"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile cards */}
+                <div className="md:hidden divide-y divide-[var(--xq-border)]">
+                  {filteredPool.map((item) => (
+                    <div key={item.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[14px] font-semibold text-[var(--xq-text-primary)]">
+                            {item.title}
+                          </div>
+                          <div className="mt-0.5 text-[12px] text-[var(--xq-text-muted)]">
+                            {PUZZLE_CATEGORY_LABEL[item.category]} · {item.difficulty} {item.stars}星 ·{' '}
+                            {item.sourceLabel}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 text-[12px] font-medium ${
+                            item.enabled ? 'text-[var(--xq-jade)]' : 'text-[var(--xq-text-muted)]'
+                          }`}
+                        >
+                          {item.enabled ? '轮播中' : '已暂停'}
+                        </span>
+                      </div>
+                      <div className="font-mono-num text-[12px] text-[var(--xq-text-secondary)]">
+                        正解：{item.solutionIccs.join(' → ')}
+                      </div>
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBoardPreview({
+                              title: item.title,
+                              subtitle: `${PUZZLE_CATEGORY_LABEL[item.category]} · ${item.difficulty} ${item.stars}星`,
+                              hint: item.hint,
+                              fen: item.fen,
+                              moves: item.solutionIccs,
+                            })
+                          }
+                          className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] font-medium text-[var(--xq-text-primary)] whitespace-nowrap"
+                        >
+                          <Eye className="h-4 w-4" />
+                          推演
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePoolItem(item)}
+                          className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border)] px-3 text-[13px] font-medium text-[var(--xq-text-secondary)] whitespace-nowrap"
+                        >
+                          {item.enabled ? '暂停轮播' : '恢复轮播'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => requestDeletePoolItem(item)}
+                          aria-label={`删除题目 ${item.title}`}
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[var(--xq-border)] text-[var(--xq-crimson)]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 2: HOLIDAY OVERRIDES ==================== */}
+      {subView === 'overrides' && (
+        <div className="space-y-5">
+          {/* Override Upsert Form */}
+          <section
+            ref={overrideFormRef}
+            className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden"
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--xq-border)] px-4 py-3.5 sm:px-5">
+              <h3 className="text-[14px] font-semibold text-[var(--xq-text-primary)]">
+                录入 / 更新节日插播题
+              </h3>
+              <button
+                type="button"
+                onClick={handleCopyResolvedToOverrideForm}
+                className="inline-flex min-h-[40px] md:min-h-[34px] items-center gap-1.5 self-start sm:self-auto rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                复制当日轮播题为模板
+              </button>
+            </div>
+
+            <form onSubmit={handleUpsertOverride} className="p-4 sm:p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="override-date"
+                    className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5"
+                  >
+                    覆盖日期 (UTC+8)
+                  </label>
+                  <input
+                    id="override-date"
+                    type="date"
+                    value={dpDate}
+                    onChange={(e) => setDpDate(e.target.value)}
+                    required
+                    className="font-mono-num min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="override-title"
+                    className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5"
+                  >
+                    题目名称
+                  </label>
+                  <input
+                    id="override-title"
+                    type="text"
+                    value={dpTitle}
+                    onChange={(e) => setDpTitle(e.target.value)}
+                    placeholder="如：国庆特辑 · 七星聚会变例"
+                    required
+                    className="min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5">
+                    发布状态
+                  </label>
+                  <SelectDropdown
+                    value={dpStatus}
+                    options={OVERRIDE_STATUS_OPTIONS}
+                    onChange={setDpStatus}
+                    ariaLabel="选择插播题发布状态"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5">
+                    题目分类
+                  </label>
+                  <SelectDropdown
+                    value={dpCategory}
+                    options={PUZZLE_CATEGORY_OPTIONS}
+                    onChange={setDpCategory}
+                    ariaLabel="选择题目分类"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5">
+                    难度级别
+                  </label>
+                  <SelectDropdown
+                    value={dpDifficulty}
+                    options={PUZZLE_DIFFICULTY_OPTIONS}
+                    onChange={setDpDifficulty}
+                    ariaLabel="选择难度级别"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5">
+                    星级评定
+                  </label>
+                  <SelectDropdown
+                    value={dpStars}
+                    options={PUZZLE_STAR_OPTIONS}
+                    onChange={setDpStars}
+                    ariaLabel="选择难度星级"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5">
+                    先手方
+                  </label>
+                  <SelectDropdown
+                    value={dpSideToMove}
+                    options={PUZZLE_SIDE_OPTIONS}
+                    onChange={setDpSideToMove}
+                    ariaLabel="选择先手方"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+                <div className="lg:col-span-2">
+                  <label
+                    htmlFor="override-fen"
+                    className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5"
+                  >
+                    初始局面 FEN（9×10 标准象棋盘面）
+                  </label>
+                  <input
+                    id="override-fen"
+                    type="text"
+                    value={dpFen}
+                    onChange={(e) => setDpFen(e.target.value)}
+                    required
+                    className="font-mono-num min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[12px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="override-iccs"
+                    className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5"
+                  >
+                    正解 ICCS 走法（逗号或空格分隔）
+                  </label>
+                  <input
+                    id="override-iccs"
+                    type="text"
+                    value={dpSolutionRaw}
+                    onChange={(e) => setDpSolutionRaw(e.target.value)}
+                    placeholder="c6c9, e9d9, d1d9"
+                    required
+                    className="font-mono-num min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[12px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="override-source"
+                    className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5"
+                  >
+                    出处 / 专题标签
+                  </label>
+                  <input
+                    id="override-source"
+                    type="text"
+                    value={dpSourceLabel}
+                    onChange={(e) => setDpSourceLabel(e.target.value)}
+                    placeholder="如：国庆特辑"
+                    className="min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div className="lg:col-span-2">
+                  <label
+                    htmlFor="override-hint"
+                    className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5"
+                  >
+                    解题思路提示（选填）
+                  </label>
+                  <input
+                    id="override-hint"
+                    type="text"
+                    value={dpHint}
+                    onChange={(e) => setDpHint(e.target.value)}
+                    placeholder="如：先弃车引离底士，再以重炮或卧槽马绝杀。"
+                    className="min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Inline FEN & move validation feedback + actions */}
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-[var(--xq-border)] pt-3.5">
+                <div className="flex items-center gap-2 text-[12px]">
+                  {overrideFenCheck.valid ? (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--xq-jade)]" />
+                      <span className="text-[var(--xq-jade)]">
+                        FEN 与正解序列校验通过（共{' '}
+                        <span className="font-mono-num font-semibold">
+                          {overrideFenCheck.stepsCount}
+                        </span>{' '}
+                        步可推演）
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle className="h-4 w-4 shrink-0 text-[var(--xq-crimson)]" />
+                      <span className="text-[var(--xq-crimson)]">
+                        {overrideFenCheck.error || '局面格式异常'}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!overrideFenCheck.valid}
+                    onClick={() =>
+                      setBoardPreview({
+                        title: dpTitle.trim() || `${dpDate} 节日插播预览`,
+                        subtitle: `${dpDate} · ${PUZZLE_CATEGORY_LABEL[dpCategory]} · ${dpDifficulty}`,
+                        hint: dpHint.trim(),
+                        fen: dpFen.trim(),
+                        moves: parsedOverrideSolution,
+                      })
+                    }
+                    className="inline-flex min-h-[44px] md:min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3.5 text-[13px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-45 whitespace-nowrap"
+                  >
+                    <Eye className="h-4 w-4" />
+                    预演盘面
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingOverride || !overrideFenCheck.valid}
+                    className="inline-flex min-h-[44px] md:min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-4 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-45 whitespace-nowrap"
+                  >
+                    <CalendarPlus className="h-4 w-4" />
+                    {savingOverride ? '保存中...' : '保存节日插播覆盖'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </section>
+
+          {/* Overrides List */}
+          <section className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[var(--xq-border)] px-4 py-3 sm:px-5">
+              <h3 className="text-[14px] font-semibold text-[var(--xq-text-primary)]">
+                已配置节日 / 赛事覆盖列表
+              </h3>
+              <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+                共 {overrides.length} 条
+              </span>
+            </div>
+
+            {loading ? (
+              <div className="p-5 space-y-3">
+                {[1, 2].map((n) => (
+                  <div key={n} className="h-12 rounded-lg bg-[var(--xq-bg-elevated)]/70 animate-pulse" />
+                ))}
+              </div>
+            ) : overrides.length === 0 ? (
+              <div className="px-4 py-12 text-center text-[13px] text-[var(--xq-text-muted)]">
+                当前未配置任何节日插播覆盖题，系统全天候由云端轮播题库池自动排期。
+              </div>
+            ) : (
+              <>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/60 text-[12px] font-medium text-[var(--xq-text-muted)]">
+                        <th className="py-2.5 pl-5 pr-3">覆盖日期</th>
+                        <th className="px-3 py-2.5">题目名称 / 标签</th>
+                        <th className="px-3 py-2.5">正解序列</th>
+                        <th className="px-3 py-2.5">状态</th>
+                        <th className="py-2.5 pl-3 pr-5 text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--xq-border)] text-[13px]">
+                      {overrides.map((rec) => (
+                        <tr
+                          key={rec.id}
+                          className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors"
+                        >
+                          <td className="font-mono-num py-3 pl-5 pr-3 font-medium text-[var(--xq-text-primary)] whitespace-nowrap">
+                            {rec.puzzleDate}
+                          </td>
+                          <td className="px-3 py-3 max-w-[260px]">
+                            <div className="font-medium text-[var(--xq-text-primary)] truncate">
+                              {rec.title}
+                            </div>
+                            <div className="text-[12px] text-[var(--xq-text-muted)] truncate mt-0.5">
+                              {PUZZLE_CATEGORY_LABEL[rec.category]} · {rec.difficulty} {rec.stars}星 ·{' '}
+                              {rec.sourceLabel}
+                            </div>
+                          </td>
+                          <td className="font-mono-num px-3 py-3 text-[12px] text-[var(--xq-text-secondary)]">
+                            {rec.solutionIccs.join(' → ')}
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span
+                              className={
+                                rec.status === 'published'
+                                  ? 'text-[var(--xq-amber)] font-medium'
+                                  : 'text-[var(--xq-text-muted)]'
+                              }
+                            >
+                              {rec.status === 'published' ? '已发布覆盖' : '草稿'}
+                            </span>
+                          </td>
+                          <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBoardPreview({
+                                    title: `${rec.puzzleDate} · ${rec.title}`,
+                                    subtitle: `${rec.sourceLabel} · ${rec.difficulty} ${rec.stars}星`,
+                                    hint: rec.hint,
+                                    fen: rec.fen,
+                                    moves: rec.solutionIccs,
+                                  })
+                                }
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] whitespace-nowrap"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                推演
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => fillOverrideFormFromRecord(rec)}
+                                className="inline-flex min-h-[32px] items-center rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] whitespace-nowrap"
+                              >
+                                编辑
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeleteOverride(rec)}
+                                aria-label={`删除 ${rec.puzzleDate} 插播题`}
+                                className="inline-flex min-h-[32px] items-center justify-center rounded-md border border-[var(--xq-border)] px-2 text-[var(--xq-text-muted)] hover:border-[var(--xq-crimson)]/50 hover:text-[var(--xq-crimson)]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile cards */}
+                <div className="md:hidden divide-y divide-[var(--xq-border)]">
+                  {overrides.map((rec) => (
+                    <div key={rec.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-mono-num text-[12px] font-semibold text-[var(--xq-amber)]">
+                            {rec.puzzleDate}
+                          </div>
+                          <div className="mt-0.5 text-[14px] font-semibold text-[var(--xq-text-primary)]">
+                            {rec.title}
+                          </div>
+                          <div className="text-[12px] text-[var(--xq-text-muted)] mt-0.5">
+                            {PUZZLE_CATEGORY_LABEL[rec.category]} · {rec.difficulty} {rec.stars}星
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 text-[12px] font-medium ${
+                            rec.status === 'published'
+                              ? 'text-[var(--xq-amber)]'
+                              : 'text-[var(--xq-text-muted)]'
+                          }`}
+                        >
+                          {rec.status === 'published' ? '已发布覆盖' : '草稿'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBoardPreview({
+                              title: `${rec.puzzleDate} · ${rec.title}`,
+                              subtitle: rec.sourceLabel,
+                              hint: rec.hint,
+                              fen: rec.fen,
+                              moves: rec.solutionIccs,
+                            })
+                          }
+                          className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] text-[13px] font-medium text-[var(--xq-text-primary)] whitespace-nowrap"
+                        >
+                          <Eye className="h-4 w-4" />
+                          推演
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => fillOverrideFormFromRecord(rec)}
+                          className="flex-1 inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--xq-border)] text-[13px] font-medium text-[var(--xq-text-secondary)] whitespace-nowrap"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => requestDeleteOverride(rec)}
+                          aria-label={`删除 ${rec.puzzleDate} 插播题`}
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[var(--xq-border)] text-[var(--xq-crimson)]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 3: OFFICIAL CONTENT PACKS ==================== */}
+      {subView === 'packs' && (
+        <section className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden">
+          {/* Toolbar */}
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between border-b border-[var(--xq-border)] px-4 py-3.5 sm:px-5">
+            <div className="flex flex-1 flex-col sm:flex-row sm:items-center gap-2.5">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--xq-text-muted)]" />
+                <input
+                  type="text"
+                  value={packQuery}
+                  onChange={(e) => setPackQuery(e.target.value)}
+                  placeholder="搜索谱包名称、slug、副标题..."
+                  className="min-h-[42px] md:min-h-[36px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-9 pr-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+              </div>
+
+              <div className="inline-flex rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5 self-start">
+                {(
+                  [
+                    { key: 'all', label: '全部权限' },
+                    { key: 'free', label: '免费' },
+                    { key: 'member', label: '会员专享' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setPackTierFilter(f.key)}
+                    className={`min-h-[36px] md:min-h-[30px] rounded-md px-2.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
+                      packTierFilter === f.key
+                        ? 'bg-[var(--xq-bg-surface)] text-[var(--xq-text-primary)] shadow-xs'
+                        : 'text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPackCreator((v) => !v)}
+              className="inline-flex min-h-[44px] md:min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-2 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 transition-all whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              新建精选谱包
+            </button>
+          </div>
+
+          {/* Collapsible pack creation form */}
+          {showPackCreator && (
+            <form
+              onSubmit={handleCreatePack}
+              className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/70 px-4 py-4 sm:px-5 space-y-3.5"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label
+                    htmlFor="pack-slug"
+                    className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1"
+                  >
+                    唯一标识 (slug)
+                  </label>
+                  <input
+                    id="pack-slug"
+                    type="text"
+                    value={packSlug}
+                    onChange={(e) => setPackSlug(e.target.value)}
+                    placeholder="如：juzhongmi-vol1"
+                    required
+                    className="font-mono-num min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 text-[13px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="pack-title"
+                    className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1"
+                  >
+                    谱包标题
+                  </label>
+                  <input
+                    id="pack-title"
+                    type="text"
+                    value={packTitle}
+                    onChange={(e) => setPackTitle(e.target.value)}
+                    placeholder="如：橘中秘全本精注"
+                    required
+                    className="min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 text-[13px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1">
+                    分类
+                  </label>
+                  <SelectDropdown
+                    value={packCategory}
+                    options={PACK_CATEGORY_OPTIONS}
+                    onChange={setPackCategory}
+                    ariaLabel="选择谱包分类"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1">
+                    访问权限
+                  </label>
+                  <SelectDropdown
+                    value={packTier}
+                    options={PACK_TIER_OPTIONS}
+                    onChange={setPackTier}
+                    ariaLabel="选择谱包访问权限"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={packSubtitle}
+                  onChange={(e) => setPackSubtitle(e.target.value)}
+                  placeholder="副标题（选填，如：明代古谱 · 中炮顺炮经典飞刀）"
+                  className="min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={packDescription}
+                  onChange={(e) => setPackDescription(e.target.value)}
+                  placeholder="简要介绍（选填）"
+                  className="min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPackCreator(false)}
+                  className="min-h-[40px] md:min-h-[36px] rounded-lg border border-[var(--xq-border-strong)] px-3.5 text-[13px] text-[var(--xq-text-secondary)] whitespace-nowrap"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingPack}
+                  className="min-h-[40px] md:min-h-[36px] rounded-lg bg-[var(--xq-accent-bg)] px-4 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {creatingPack ? '创建中...' : '创建草稿谱包'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Packs Table / Cards */}
+          {loading ? (
+            <div className="p-5 space-y-3">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="h-14 rounded-lg bg-[var(--xq-bg-elevated)]/70 animate-pulse" />
+              ))}
+            </div>
+          ) : filteredPacks.length === 0 ? (
+            <div className="px-4 py-12 text-center text-[13px] text-[var(--xq-text-muted)]">
+              {packs.length === 0
+                ? '暂无官方精选谱包，请点击「新建精选谱包」开始整理棋谱库。'
+                : '未匹配到符合当前搜索或权限筛选条件的谱包。'}
+            </div>
+          ) : (
+            <>
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/60 text-[12px] font-medium text-[var(--xq-text-muted)]">
+                      <th className="py-2.5 pl-5 pr-3">谱包名称 / slug</th>
+                      <th className="px-3 py-2.5">分类与权限</th>
+                      <th className="px-3 py-2.5">棋谱数 / 版本</th>
+                      <th className="px-3 py-2.5">发布状态</th>
+                      <th className="px-3 py-2.5">最近更新</th>
+                      <th className="py-2.5 pl-3 pr-5 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--xq-border)] text-[13px]">
+                    {filteredPacks.map((pack) => {
+                      const st = formatPackStatus(pack.status);
+                      return (
+                        <tr
+                          key={pack.id}
+                          className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors"
+                        >
+                          <td className="py-3 pl-5 pr-3 max-w-[280px]">
+                            <div className="font-medium text-[var(--xq-text-primary)] truncate">
+                              {pack.title}
+                            </div>
+                            <div className="font-mono-num text-[12px] text-[var(--xq-text-muted)] truncate mt-0.5">
+                              {pack.slug}
+                              {pack.subtitle ? ` · ${pack.subtitle}` : ''}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span className="text-[var(--xq-text-primary)]">
+                              {PACK_CATEGORY_LABEL[pack.category]}
+                            </span>
+                            <span
+                              className={`ml-2 text-[12px] font-medium ${
+                                pack.tier === 'member'
+                                  ? 'text-[var(--xq-amber)]'
+                                  : 'text-[var(--xq-jade)]'
+                              }`}
+                            >
+                              {pack.tier === 'member' ? '会员专享' : '免费'}
+                            </span>
+                          </td>
+                          <td className="font-mono-num px-3 py-3 whitespace-nowrap text-[var(--xq-text-primary)]">
+                            {pack.gamesCount} 局
+                            <span className="ml-2 text-[12px] text-[var(--xq-text-muted)]">
+                              v{pack.version}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <span className={st.toneClass}>{st.label}</span>
+                          </td>
+                          <td className="font-mono-num px-3 py-3 whitespace-nowrap text-[12px] text-[var(--xq-text-muted)]">
+                            {formatDateShort(pack.updatedAt)}
+                          </td>
+                          <td className="py-3 pl-3 pr-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openPackDrawer(pack)}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] transition-colors whitespace-nowrap"
+                              >
+                                <BookOpen className="h-3.5 w-3.5" />
+                                管理棋谱
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePackStatus(pack)}
+                                className="inline-flex min-h-[32px] items-center rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] whitespace-nowrap"
+                              >
+                                {pack.status === 'published' ? '下线' : '发布'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeletePack(pack)}
+                                aria-label={`删除谱包 ${pack.title}`}
+                                className="inline-flex min-h-[32px] items-center justify-center rounded-md border border-[var(--xq-border)] px-2 text-[var(--xq-text-muted)] hover:border-[var(--xq-crimson)]/50 hover:text-[var(--xq-crimson)]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile cards */}
+              <div className="md:hidden divide-y divide-[var(--xq-border)]">
+                {filteredPacks.map((pack) => {
+                  const st = formatPackStatus(pack.status);
+                  return (
+                    <div key={pack.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[14px] font-semibold text-[var(--xq-text-primary)]">
+                            {pack.title}
+                          </div>
+                          <div className="font-mono-num mt-0.5 text-[12px] text-[var(--xq-text-muted)]">
+                            {pack.slug} · {PACK_CATEGORY_LABEL[pack.category]} ·{' '}
+                            {pack.tier === 'member' ? '会员专享' : '免费'}
+                          </div>
+                        </div>
+                        <span className={`shrink-0 text-[12px] ${st.toneClass}`}>{st.label}</span>
+                      </div>
+                      <div className="font-mono-num text-[12px] text-[var(--xq-text-secondary)]">
+                        {pack.gamesCount} 局棋谱 · v{pack.version} · 更新于{' '}
+                        {formatDateShort(pack.updatedAt)}
+                      </div>
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openPackDrawer(pack)}
+                          className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] text-[13px] font-medium text-[var(--xq-text-primary)] whitespace-nowrap"
+                        >
+                          <BookOpen className="h-4 w-4" />
+                          管理棋谱 ({pack.gamesCount})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePackStatus(pack)}
+                          className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[var(--xq-border)] px-3.5 text-[13px] font-medium text-[var(--xq-text-secondary)] whitespace-nowrap"
+                        >
+                          {pack.status === 'published' ? '下线' : '发布'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => requestDeletePack(pack)}
+                          aria-label={`删除谱包 ${pack.title}`}
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[var(--xq-border)] text-[var(--xq-crimson)]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* ==================== PACK GAMES SLIDE-OVER DRAWER ==================== */}
+      {activePack && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setActivePack(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${activePack.title} 棋谱管理`}
+            className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] shadow-2xl"
+          >
+            {/* Drawer Header */}
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--xq-border)] px-4 py-4 sm:px-6">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-[16px] font-semibold text-[var(--xq-text-primary)] truncate">
+                    {activePack.title}
+                  </h3>
+                  <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+                    v{activePack.version}
+                  </span>
+                </div>
+                <p className="font-mono-num mt-0.5 text-[12px] text-[var(--xq-text-muted)]">
+                  {activePack.slug} · 当前共 {packGames.length} 局 · 更新于{' '}
+                  {formatDateTime(activePack.updatedAt)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePack(null)}
+                aria-label="关闭谱包管理抽屉"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--xq-text-muted)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Drawer Body */}
+            <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-5">
+              {/* PGN Batch Importer */}
+              <div className="space-y-2.5 border-b border-[var(--xq-border)] pb-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--xq-text-primary)]">
+                    批量导入多局 PGN 棋谱
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPgnImportText(SAMPLE_MULTI_PGN)}
+                      className="min-h-[34px] rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] whitespace-nowrap"
+                    >
+                      填入示例 PGN
+                    </button>
+                    <label className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] whitespace-nowrap">
+                      <FileUp className="h-3.5 w-3.5" />
+                      上传 .pgn 文件
+                      <input
+                        type="file"
+                        accept=".pgn,.txt,text/plain"
+                        onChange={handlePgnFileUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <textarea
+                  rows={5}
+                  value={pgnImportText}
+                  onChange={(e) => setPgnImportText(e.target.value)}
+                  placeholder="粘贴单个或多个完整 PGN 文本块，重复对局将自动跳过..."
+                  className="font-mono-num w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] p-3 text-[12px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleImportPackGames}
+                    disabled={importingPgn}
+                    className="inline-flex min-h-[42px] md:min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-4 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    {importingPgn ? '解析导入中...' : '解析并导入谱包'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Games List */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] font-semibold text-[var(--xq-text-primary)]">
+                    谱包内棋谱目录
+                  </span>
+                  <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+                    共 {packGames.length} 局
+                  </span>
+                </div>
+
+                {packGamesLoading ? (
+                  <div className="space-y-2.5">
+                    {[1, 2, 3].map((n) => (
+                      <div
+                        key={n}
+                        className="h-14 rounded-lg bg-[var(--xq-bg-elevated)]/70 animate-pulse"
+                      />
+                    ))}
+                  </div>
+                ) : packGames.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-[var(--xq-border-strong)] px-4 py-10 text-center text-[13px] text-[var(--xq-text-muted)]">
+                    当前谱包暂无棋谱，请在上方粘贴或上传多局 PGN 导入。
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--xq-border)] rounded-lg border border-[var(--xq-border)]">
+                    {packGames.map((game) => (
+                      <div
+                        key={game.id}
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 px-3.5 py-3 hover:bg-[var(--xq-bg-elevated)]/40"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                              #{game.sortOrder}
+                            </span>
+                            <span className="text-[13px] font-medium text-[var(--xq-text-primary)] truncate">
+                              {game.title}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[12px] text-[var(--xq-text-muted)] truncate">
+                            {game.event || '精选收录'}
+                            {game.opening ? ` · ${game.opening}` : ''} ·{' '}
+                            <span className="font-mono-num">{game.result}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBoardPreview({
+                                title: game.title,
+                                subtitle: `${activePack.title} · ${game.event || '官方收录'}`,
+                                pgn: game.pgnText,
+                                redFallback: game.redPlayer,
+                                blackFallback: game.blackPlayer,
+                              })
+                            }
+                            className="inline-flex min-h-[40px] md:min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] whitespace-nowrap"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            打谱推演
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => requestDeletePackGame(game)}
+                            aria-label={`移除棋谱 ${game.title}`}
+                            className="inline-flex min-h-[40px] min-w-[40px] md:min-h-[32px] md:min-w-[32px] items-center justify-center rounded-md border border-[var(--xq-border)] text-[var(--xq-text-muted)] hover:border-[var(--xq-crimson)]/50 hover:text-[var(--xq-crimson)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== BOARD INSPECTION MODAL ==================== */}
+      {boardPreview && (
+        <div
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setBoardPreview(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={boardPreview.title}
+            className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 shadow-2xl pb-safe"
+          >
+            <div className="flex items-start justify-between gap-3 mb-3.5">
+              <div className="min-w-0">
+                <h3 className="text-[15px] font-semibold text-[var(--xq-text-primary)] truncate">
+                  {boardPreview.title}
+                </h3>
+                {boardPreview.subtitle && (
+                  <p className="mt-0.5 text-[12px] text-[var(--xq-text-muted)] truncate">
+                    {boardPreview.subtitle}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setBoardPreview(null)}
+                aria-label="关闭棋盘推演弹窗"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--xq-text-muted)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <XiangqiMiniBoard
+              pgn={boardPreview.pgn}
+              fen={boardPreview.fen}
+              moves={boardPreview.moves}
+              redFallback={boardPreview.redFallback}
+              blackFallback={boardPreview.blackFallback}
+            />
+
+            {boardPreview.hint && (
+              <p className="mt-3 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-3.5 py-2.5 text-[12px] leading-relaxed text-[var(--xq-text-secondary)]">
+                <span className="font-semibold text-[var(--xq-text-primary)]">解题提示：</span>
+                {boardPreview.hint}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== CONFIRMATION DIALOG ==================== */}
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || ''}
+        description={pendingConfirm?.description || ''}
+        impacts={pendingConfirm?.impacts}
+        danger={pendingConfirm?.danger}
+        confirmLabel={pendingConfirm?.confirmLabel}
+        loading={confirmLoading}
+        onConfirm={runConfirmedAction}
+        onCancel={() => setPendingConfirm(null)}
+      />
+    </div>
+  );
+}
