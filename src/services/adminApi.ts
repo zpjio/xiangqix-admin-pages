@@ -102,6 +102,36 @@ export function setStoredSessionToken(token: string): void {
   }
 }
 
+const DAILY_PUZZLE_HIT_SOURCES = new Set<DailyPuzzleResolution['hitSource']>([
+  'override',
+  'pool_rotation',
+  'client_fallback',
+]);
+
+function mapPublicDailyPuzzleResponse(
+  date: string,
+  data: Record<string, unknown>,
+): DailyPuzzleResolution {
+  const rawPuzzle = data.puzzle;
+  if (!rawPuzzle || typeof rawPuzzle !== 'object') {
+    throw new Error('响应缺少 puzzle');
+  }
+  const puzzle = rawPuzzle as DailyPuzzleResolution['puzzle'];
+  const hitSource = data.hitSource;
+  return {
+    date: typeof data.date === 'string' ? data.date : date,
+    hitSource:
+      typeof hitSource === 'string' && DAILY_PUZZLE_HIT_SOURCES.has(hitSource as DailyPuzzleResolution['hitSource'])
+        ? (hitSource as DailyPuzzleResolution['hitSource'])
+        : 'pool_rotation',
+    algorithmSeed: typeof data.algorithmSeed === 'string' ? data.algorithmSeed : '',
+    dayIndex: typeof data.dayIndex === 'number' ? data.dayIndex : 0,
+    poolSlotIndex: typeof data.poolSlotIndex === 'number' ? data.poolSlotIndex : null,
+    enabledPoolSize: typeof data.enabledPoolSize === 'number' ? data.enabledPoolSize : 0,
+    puzzle,
+  };
+}
+
 export class LiveAdminApiClient implements AdminApiClient {
   private baseUrl: string;
   private onUnauthorized: (msg: string) => void;
@@ -361,10 +391,12 @@ export class LiveAdminApiClient implements AdminApiClient {
   }
 
   async previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution> {
+    const path = `/v1/content/daily-puzzle?date=${encodeURIComponent(date)}`;
+    let res: Response;
     try {
-      return await this.request<DailyPuzzleResolution>(
-        `/v1/content/daily-puzzle?date=${encodeURIComponent(date)}`,
-      );
+      res = await fetch(`${this.baseUrl}${path}`, {
+        headers: { Accept: 'application/json' },
+      });
     } catch {
       const [poolRes, overridesRes] = await Promise.all([
         this.getPuzzlePool(),
@@ -372,6 +404,15 @@ export class LiveAdminApiClient implements AdminApiClient {
       ]);
       return resolveDailyPuzzleForDate(date, poolRes.puzzles, overridesRes.puzzles);
     }
+
+    const data: Record<string, unknown> = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const detail = data.detail ?? data.title;
+      throw new Error(
+        typeof detail === 'string' ? detail : `请求失败 (HTTP ${res.status})`,
+      );
+    }
+    return mapPublicDailyPuzzleResponse(date, data);
   }
 
   getAuditLogs(limit = 80) {

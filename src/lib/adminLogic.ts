@@ -151,6 +151,10 @@ export function classifyAuditRisk(action: string): AuditRiskLevel {
   ) {
     return 'anomaly';
   }
+  // "unbanned" contains "ban", and "soft_deleted" contains "deleted".
+  if (a.includes('unban') || a.includes('soft_delet')) {
+    return 'normal';
+  }
   if (
     a.includes('ban') ||
     a.includes('revoke') ||

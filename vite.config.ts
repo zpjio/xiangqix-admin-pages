@@ -4,8 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+const API_PROXY_TARGET = process.env.XQS_API_PROXY ?? 'http://127.0.0.1:8080';
+
 export default defineConfig(() => {
   return {
+    base: '/admin/',
     plugins: [
       react(),
       tailwindcss(),
@@ -39,6 +42,12 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      proxy: {
+        '/v1': {
+          target: API_PROXY_TARGET,
+          changeOrigin: true,
+        },
+      },
     },
   };
 });
