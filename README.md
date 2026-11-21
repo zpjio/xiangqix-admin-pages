@@ -9,7 +9,9 @@ npm install
 npm run dev
 ```
 
-`npm run dev` serves the app on port 3000 and proxies `/v1` to the local API (`http://127.0.0.1:8080` by default). Override the proxy target with `XQS_API_PROXY` if needed.
+Open `http://127.0.0.1:3000/admin/`. The dev server proxies `/v1` to the local API (`http://127.0.0.1:8080` by default). Override the proxy target with `XQS_API_PROXY` if needed.
+
+`.npmrc` sets `legacy-peer-deps=true` so `npm ci` can install Vite 8 alongside the pinned esbuild. Docker and the ECS deploy script rely on the committed lockfile.
 
 ## Production build
 

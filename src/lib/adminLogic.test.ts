@@ -111,7 +111,10 @@ test('classifyAuditRisk and filterAuditLogs separate normal, sensitive, and anom
   assert.equal(classifyAuditRisk('admin.login_failed'), 'anomaly');
   assert.equal(classifyAuditRisk('admin.ip_locked'), 'anomaly');
   assert.equal(classifyAuditRisk('user.banned'), 'sensitive');
+  assert.equal(classifyAuditRisk('user.unbanned'), 'normal');
   assert.equal(classifyAuditRisk('sync.hard_deleted'), 'sensitive');
+  assert.equal(classifyAuditRisk('sync.soft_deleted'), 'normal');
+  assert.equal(classifyAuditRisk('content.pack_deleted'), 'sensitive');
   assert.equal(classifyAuditRisk('entitlement.granted'), 'normal');
 
   const logs: AuditLogEntry[] = [
