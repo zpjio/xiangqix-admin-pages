@@ -1,0 +1,16 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# AI Studio engineering & attachment files
+.aistudio/
+metadata.json
+public/assets/aistudio/
+
+# Local browser verification artifacts
+.playwright-cli/

@@ -1,0 +1,318 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminShell } from './components/AdminShell';
+import { AuditLogsView } from './components/AuditLogsView';
+import { LoginGate } from './components/LoginGate';
+import { OverviewView } from './components/OverviewView';
+import { RedeemCodesView } from './components/RedeemCodesView';
+import { SyncRecordsView } from './components/SyncRecordsView';
+import { ToastStack } from './components/ToastStack';
+import { UsersView } from './components/UsersView';
+import {
+  LiveAdminApiClient,
+  MockAdminApiClient,
+  getStoredSessionToken,
+  setStoredSessionToken,
+  type AdminApiClient,
+} from './services/adminApi';
+import type {
+  AdminTab,
+  AuditLogEntry,
+  DataSourceMode,
+  OverviewResponse,
+  ThemeMode,
+  ToastItem,
+} from './types/admin';
+
+const THEME_STORAGE_KEY = 'xqx_admin_theme_v1';
+
+function readInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // ignore
+  }
+  return 'dark';
+}
+
+function hasAutostartParam(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('autostart') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+  const [dataMode, setDataMode] = useState<DataSourceMode>(() =>
+    hasAutostartParam() ? 'mock' : getStoredSessionToken() ? 'live' : 'mock',
+  );
+  const [authenticated, setAuthenticated] = useState<boolean>(
+    () => hasAutostartParam() || Boolean(getStoredSessionToken()),
+  );
+  const [authError, setAuthError] = useState<string>('');
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [accessMode, setAccessMode] = useState<string>('public');
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Overview shared state
+  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [recentLogs, setRecentLogs] = useState<AuditLogEntry[]>([]);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+
+  // Cross-module contextual jumps
+  const [pendingUserStatusFilter, setPendingUserStatusFilter] = useState<string | undefined>(
+    undefined,
+  );
+  const [pendingUserPlanFilter, setPendingUserPlanFilter] = useState<string | undefined>(
+    undefined,
+  );
+  const [externalOpenUserId, setExternalOpenUserId] = useState<string | null>(null);
+  const [pendingSyncUserFilter, setPendingSyncUserFilter] = useState<string>('');
+  const [pendingAuditAnomalies, setPendingAuditAnomalies] = useState<boolean>(false);
+
+  // Toast notifications with timer cleanup
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const mockClientRef = useRef<MockAdminApiClient | null>(null);
+  if (!mockClientRef.current) {
+    mockClientRef.current = new MockAdminApiClient();
+  }
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (message: string, tone: ToastItem['tone'] = 'info') => {
+      const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+      const timer = setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, 4500);
+      toastTimersRef.current.set(id, timer);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
+
+  // Sync HTML .dark class for Tailwind v4 custom-variant dark & semantic variables
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const handleUnauthorized = useCallback((msg: string) => {
+    setAuthenticated(false);
+    setAuthError(msg);
+  }, []);
+
+  const api: AdminApiClient = useMemo(() => {
+    if (dataMode === 'mock') {
+      return mockClientRef.current!;
+    }
+    return new LiveAdminApiClient('', handleUnauthorized);
+  }, [dataMode, handleUnauthorized]);
+
+  const loadOverviewBundle = useCallback(async () => {
+    if (!authenticated) return;
+    setOverviewLoading(true);
+    setOverviewError(null);
+    try {
+      const [ov, logsRes] = await Promise.all([api.getOverview(), api.getAuditLogs(20)]);
+      setOverview(ov);
+      setAccessMode(ov.accessMode || 'public');
+      setRecentLogs(logsRes.logs || []);
+    } catch (err) {
+      setOverviewError(err instanceof Error ? err.message : '加载运行总览失败');
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, [api, authenticated]);
+
+  useEffect(() => {
+    if (authenticated) {
+      loadOverviewBundle();
+    }
+  }, [authenticated, loadOverviewBundle, refreshSignal]);
+
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    setRefreshSignal((s) => s + 1);
+    setTimeout(() => setRefreshing(false), 320);
+  }, []);
+
+  const handleDataMutated = useCallback(() => {
+    loadOverviewBundle();
+  }, [loadOverviewBundle]);
+
+  const handleLiveLogin = async (token: string) => {
+    const client = new LiveAdminApiClient('', handleUnauthorized);
+    const res = await client.login(token);
+    setDataMode('live');
+    setAccessMode(res.accessMode || 'public');
+    setAuthError('');
+    setAuthenticated(true);
+    pushToast('已验证管理员密钥并进入后台', 'success');
+  };
+
+  const handleEnterMockSandbox = () => {
+    setDataMode('mock');
+    setAuthError('');
+    setAuthenticated(true);
+    pushToast('已进入本地演示沙盒', 'info');
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore network error on logout
+    }
+    setStoredSessionToken('');
+    setAuthenticated(false);
+    setOverview(null);
+    setActiveTab('overview');
+    pushToast('已安全退出管理会话', 'info');
+  };
+
+  const handleNavigateFromOverview = (
+    tab: AdminTab,
+    ctx?: { userStatus?: string; userPlan?: string; anomaliesOnly?: boolean },
+  ) => {
+    if (ctx?.userStatus !== undefined) setPendingUserStatusFilter(ctx.userStatus);
+    if (ctx?.userPlan !== undefined) setPendingUserPlanFilter(ctx.userPlan);
+    if (ctx?.anomaliesOnly) setPendingAuditAnomalies(true);
+    setActiveTab(tab);
+  };
+
+  const handleClearInitialUserFilters = useCallback(() => {
+    setPendingUserStatusFilter(undefined);
+    setPendingUserPlanFilter(undefined);
+  }, []);
+
+  const handleInspectUserFromAnywhere = (userId: string) => {
+    setExternalOpenUserId(userId);
+    setActiveTab('users');
+  };
+
+  const handleJumpToSync = (userId: string) => {
+    setPendingSyncUserFilter(userId);
+    setActiveTab('sync');
+  };
+
+  if (!authenticated) {
+    return (
+      <>
+        <LoginGate
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          initialError={authError}
+          onLiveLogin={handleLiveLogin}
+          onEnterMockSandbox={handleEnterMockSandbox}
+        />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <AdminShell
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        accessMode={accessMode}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        refreshing={refreshing}
+        onRefresh={handleRefresh}
+        onLogout={handleLogout}
+      >
+        {activeTab === 'overview' && (
+          <OverviewView
+            overview={overview}
+            recentLogs={recentLogs}
+            loading={overviewLoading}
+            error={overviewError}
+            onRetry={loadOverviewBundle}
+            onNavigateTab={handleNavigateFromOverview}
+          />
+        )}
+
+        {activeTab === 'users' && (
+          <UsersView
+            api={api}
+            refreshSignal={refreshSignal}
+            initialStatusFilter={pendingUserStatusFilter}
+            initialPlanFilter={pendingUserPlanFilter}
+            onClearInitialFilters={handleClearInitialUserFilters}
+            externalOpenUserId={externalOpenUserId}
+            onClearExternalUser={() => setExternalOpenUserId(null)}
+            onJumpToSync={handleJumpToSync}
+            onNotify={pushToast}
+            onDataMutated={handleDataMutated}
+          />
+        )}
+
+        {activeTab === 'codes' && (
+          <RedeemCodesView
+            api={api}
+            refreshSignal={refreshSignal}
+            onInspectUser={handleInspectUserFromAnywhere}
+            onNotify={pushToast}
+            onDataMutated={handleDataMutated}
+          />
+        )}
+
+        {activeTab === 'sync' && (
+          <SyncRecordsView
+            api={api}
+            refreshSignal={refreshSignal}
+            initialUserFilter={pendingSyncUserFilter}
+            onClearInitialUserFilter={() => setPendingSyncUserFilter('')}
+            onNotify={pushToast}
+            onDataMutated={handleDataMutated}
+          />
+        )}
+
+        {activeTab === 'audit' && (
+          <AuditLogsView
+            api={api}
+            refreshSignal={refreshSignal}
+            initialAnomaliesOnly={pendingAuditAnomalies}
+            onClearInitialAnomalies={() => setPendingAuditAnomalies(false)}
+            onInspectUser={handleInspectUserFromAnywhere}
+          />
+        )}
+      </AdminShell>
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+    </>
+  );
+}
