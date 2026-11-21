@@ -7,7 +7,6 @@ interface LoginGateProps {
   onToggleTheme: () => void;
   initialError?: string;
   onLiveLogin: (token: string) => Promise<void>;
-  onEnterMockSandbox: () => void;
 }
 
 export function LoginGate({
@@ -15,7 +14,6 @@ export function LoginGate({
   onToggleTheme,
   initialError,
   onLiveLogin,
-  onEnterMockSandbox,
 }: LoginGateProps) {
   const [token, setToken] = useState('');
   const [showToken, setShowToken] = useState(false);
@@ -124,17 +122,6 @@ export function LoginGate({
               <span>{submitting ? '正在校验密钥...' : '验证并进入后台'}</span>
             </button>
           </form>
-
-          {/* Subtle lightweight sandbox entry link */}
-          <div className="mt-5 pt-4 border-t border-[var(--xq-border)] flex items-center justify-center">
-            <button
-              type="button"
-              onClick={onEnterMockSandbox}
-              className="text-[12px] text-[var(--xq-text-muted)] hover:text-[var(--xq-accent)] hover:underline underline-offset-4 transition-colors"
-            >
-              进入本地演示沙盒 →
-            </button>
-          </div>
         </div>
       </main>
     </div>

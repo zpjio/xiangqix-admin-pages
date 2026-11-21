@@ -17,7 +17,6 @@ import {
 import { formatDateShort, formatDateTime, truncateId } from '../lib/format';
 import type { AdminApiClient } from '../services/adminApi';
 import type {
-  AdminUserSummary,
   GenerateCodesResponse,
   RedeemCodeRecord,
   RedeemSimulateResponse,
@@ -25,7 +24,6 @@ import type {
   ToastItem,
 } from '../types/admin';
 import { ConfirmDialog } from './ConfirmDialog';
-import { SelectDropdown, type SelectOption } from './SelectDropdown';
 
 interface RedeemCodesViewProps {
   api: AdminApiClient;
@@ -48,7 +46,6 @@ export function RedeemCodesView({
   const [batchFilter, setBatchFilter] = useState('');
   const [codes, setCodes] = useState<RedeemCodeRecord[]>([]);
   const [redemptions, setRedemptions] = useState<RedemptionRecord[]>([]);
-  const [users, setUsers] = useState<AdminUserSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,9 +63,8 @@ export function RedeemCodesView({
   const [vaultDownloaded, setVaultDownloaded] = useState(false);
   const [vaultCloseConfirm, setVaultCloseConfirm] = useState(false);
 
-  // /v1/redeem Simulator state
+  // Redeem verification state
   const [simCode, setSimCode] = useState('');
-  const [simUserId, setSimUserId] = useState('');
   const [simLiveToken, setSimLiveToken] = useState('');
   const [simLoading, setSimLoading] = useState(false);
   const [simResult, setSimResult] = useState<RedeemSimulateResponse | null>(null);
@@ -78,18 +74,9 @@ export function RedeemCodesView({
     setLoading(true);
     setError(null);
     try {
-      const [codeRes, userRes] = await Promise.all([
-        api.getRedeemCodes({ batch: batchFilter.trim() || undefined }),
-        api.getUsers({}),
-      ]);
+      const codeRes = await api.getRedeemCodes({ batch: batchFilter.trim() || undefined });
       setCodes(codeRes.codes || []);
       setRedemptions(codeRes.redemptions || []);
-      setUsers(userRes.users || []);
-      setSimUserId((prev) => {
-        if (prev && userRes.users.some((u) => u.userId === prev)) return prev;
-        const freeUser = userRes.users.find((u) => u.planCode === 'free' && u.status === 'active');
-        return freeUser?.userId || userRes.users[0]?.userId || '';
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载兑换码记录失败');
     } finally {
@@ -102,23 +89,6 @@ export function RedeemCodesView({
   }, [loadData, refreshSignal]);
 
   const batches = useMemo(() => aggregateCodeBatches(codes), [codes]);
-  const demoHints = useMemo(() => api.getDemoCodesHint?.() || [], [api, codes, redemptions]);
-  const simUserOptions = useMemo<SelectOption[]>(
-    () =>
-      users.map((u) => ({
-        value: u.userId,
-        label: u.nickname,
-        description: truncateId(u.userId, 8, 4),
-        badgeText: `${u.planCode === 'member' ? '会员' : '免费'}${u.status === 'banned' ? ' · 已封禁' : ''}`,
-        badgeTone:
-          u.status === 'banned'
-            ? 'crimson'
-            : u.planCode === 'member'
-              ? 'accent'
-              : 'muted',
-      })),
-    [users],
-  );
 
   const handleGenerate = async (e: FormEvent) => {
     e.preventDefault();
@@ -214,7 +184,6 @@ export function RedeemCodesView({
     try {
       const res = await api.simulateRedeem({
         code: normalized,
-        userId: simUserId || undefined,
         clientBearerToken: simLiveToken.trim() || undefined,
       });
       setSimResult(res);
@@ -432,7 +401,7 @@ export function RedeemCodesView({
                   className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)]"
                 >
                   <FlaskConical className="h-3.5 w-3.5" />
-                  <span>送入核销模拟器测试</span>
+                  <span>送入核销测试</span>
                 </button>
               )}
             </div>
@@ -722,72 +691,30 @@ export function RedeemCodesView({
           </>
         )}
 
-        {/* Tab 3: Interactive /v1/redeem Client Simulator */}
+        {/* Tab 3: Redeem Verification */}
         {subView === 'simulator' && (
           <div className="p-4 sm:p-5 space-y-4">
             <div className="text-[12px] text-[var(--xq-text-secondary)]">
-              输入兑换码与目标账号，测试核销校验与会员时长顺延效果。
+              输入兑换码与目标账号凭证，测试核销校验与会员时长顺延效果。
             </div>
 
-            {api.mode === 'mock' && demoHints.length > 0 && (
-              <div className="rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-3 text-[12px]">
-                <div className="text-[11px] text-[var(--xq-text-muted)] mb-2">
-                  可用演示兑换码（点击一键填入）：
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {demoHints.map((h) => (
-                    <button
-                      key={h.code}
-                      type="button"
-                      onClick={() => setSimCode(h.code)}
-                      className="font-mono-num min-h-[34px] rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 py-1 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)]"
-                    >
-                      {h.code} ({h.durationDays}天)
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             <form onSubmit={handleSimulateRedeem} className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-              {api.mode === 'mock' ? (
-                <div className="lg:col-span-5">
-                  <label
-                    id="sim-user-select-label"
-                    htmlFor="sim-user-select"
-                    className="block text-[12px] text-[var(--xq-text-secondary)] mb-1"
-                  >
-                    选择模拟核销用户
-                  </label>
-                  <SelectDropdown
-                    id="sim-user-select"
-                    ariaLabelledBy="sim-user-select-label"
-                    value={simUserId}
-                    options={simUserOptions}
-                    onChange={setSimUserId}
-                    placeholder="请选择测试用户..."
-                    emptyText="暂无可选测试用户"
-                    triggerClassName="min-h-[42px] md:min-h-[42px]"
-                  />
-                </div>
-              ) : (
-                <div className="lg:col-span-5">
-                  <label
-                    htmlFor="sim-live-token"
-                    className="block text-[12px] text-[var(--xq-text-secondary)] mb-1"
-                  >
-                    客户端用户 Bearer Token（实时模式）
-                  </label>
-                  <input
-                    id="sim-live-token"
-                    type="password"
-                    value={simLiveToken}
-                    onChange={(e) => setSimLiveToken(e.target.value)}
-                    placeholder="粘贴目标测试账号的客户端 Access Token"
-                    className="font-mono-num w-full min-h-[42px] rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[13px]"
-                  />
-                </div>
-              )}
+              <div className="lg:col-span-5">
+                <label
+                  htmlFor="sim-live-token"
+                  className="block text-[12px] text-[var(--xq-text-secondary)] mb-1"
+                >
+                  目标用户 Bearer Token
+                </label>
+                <input
+                  id="sim-live-token"
+                  type="password"
+                  value={simLiveToken}
+                  onChange={(e) => setSimLiveToken(e.target.value)}
+                  placeholder="粘贴目标测试账号的 Access Token"
+                  className="font-mono-num w-full min-h-[42px] rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[13px]"
+                />
+              </div>
 
               <div className="lg:col-span-5">
                 <label
@@ -814,7 +741,7 @@ export function RedeemCodesView({
                   className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-4 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-50"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  <span>{simLoading ? '校验中...' : '模拟核销'}</span>
+                  <span>{simLoading ? '校验中...' : '执行核销'}</span>
                 </button>
               </div>
             </form>

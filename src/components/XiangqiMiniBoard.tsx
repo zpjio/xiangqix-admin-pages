@@ -210,7 +210,7 @@ export function XiangqiMiniBoard({
               textAnchor="middle"
               fill="#6b4e2e"
               fontSize="13"
-              fontFamily="Noto Serif SC, serif"
+              fontFamily='"Songti SC", "STSong", "SimSun", "KaiTi", serif'
               opacity="0.85"
             >
               楚河
@@ -221,7 +221,7 @@ export function XiangqiMiniBoard({
               textAnchor="middle"
               fill="#6b4e2e"
               fontSize="13"
-              fontFamily="Noto Serif SC, serif"
+              fontFamily='"Songti SC", "STSong", "SimSun", "KaiTi", serif'
               opacity="0.85"
             >
               汉界
@@ -287,7 +287,7 @@ export function XiangqiMiniBoard({
                       textAnchor="middle"
                       fontSize="13.5"
                       fontWeight="700"
-                      fontFamily="Noto Serif SC, serif"
+                      fontFamily='"Songti SC", "STSong", "SimSun", "KaiTi", serif'
                       fill={isRed ? '#a82924' : '#1e2022'}
                     >
                       {info.char}

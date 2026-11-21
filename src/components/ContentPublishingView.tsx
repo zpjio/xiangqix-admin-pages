@@ -309,10 +309,6 @@ export function ContentPublishingView({
   );
 
   useEffect(() => {
-    if (api.mode !== 'live') {
-      setLiveResolution(null);
-      return;
-    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(previewDate)) return;
     let cancelled = false;
     setPreviewLoading(true);

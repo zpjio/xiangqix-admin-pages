@@ -170,28 +170,6 @@ test('getHardDeleteConfirmToken returns last 6 characters', () => {
   assert.equal(getHardDeleteConfirmToken('short'), 'short');
 });
 
-test('MockAdminApiClient keeps overview game count and user sync bytes consistent on delete', async () => {
-  const { MockAdminApiClient } = await import('../services/adminApi');
-  const client = new MockAdminApiClient();
-  client.resetSandbox();
-
-  const beforeOv = await client.getOverview();
-  const { users: beforeUsers } = await client.getUsers({});
-  const sumUserGames = beforeUsers.reduce((acc, u) => acc + u.syncedGamesCount, 0);
-  assert.equal(beforeOv.totalSyncedGames, sumUserGames);
-
-  const targetUser = beforeUsers[0];
-  await client.deleteSyncRecord(
-    targetUser.userId,
-    'game',
-    'game_20261120_a8f92c',
-    true,
-  );
-
-  const afterOv = await client.getOverview();
-  assert.equal(afterOv.totalSyncedGames, beforeOv.totalSyncedGames - 1);
-  assert.equal(afterOv.totalSyncStorageBytes < beforeOv.totalSyncStorageBytes, true);
-});
 
 test('dropdownUtils skips disabled options and computes viewport-safe placement', async () => {
   const {
@@ -323,50 +301,21 @@ test('resolveDailyPuzzleForDate implements 2-tier priority (holiday override > d
   assert.equal(hitFallback.hitSource, 'client_fallback');
 });
 
-test('MockAdminApiClient deduplicates imported puzzle pool items and multi-game PGN packs', async () => {
-  const { MockAdminApiClient } = await import('../services/adminApi');
-  const client = new MockAdminApiClient();
-  client.resetSandbox();
+test('computePuzzleFingerprint and splitMultiGamePgn deduplicate puzzles and multi-game PGN blocks deterministically', async () => {
+  const { computePuzzleFingerprint, splitMultiGamePgn } = await import('./adminLogic');
 
-  const initialPool = await client.getPuzzlePool();
-  assert.equal(initialPool.totalCount >= 8, true);
+  const fp1 = computePuzzleFingerprint('3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4 w - - 0 1', ['c6c9']);
+  const fp2 = computePuzzleFingerprint('  3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4  w - - 0 5 ', [' C6C9 ']);
+  const fp3 = computePuzzleFingerprint('3ak4/4a4/9/2R6/9/9/9/9/4R4/4K4 w - - 0 1', ['c6c9']);
+  assert.equal(fp1, fp2);
+  assert.notEqual(fp1, fp3);
 
-  // Import 2 puzzles where 1 is brand new and 1 duplicates an existing seed FEN+solution
-  const importRes = await client.importPuzzlePool([
-    {
-      title: '全新导入测试题 · 双车错2',
-      category: 'tactics',
-      difficulty: '进阶',
-      stars: 3,
-      fen: '3ak4/4a4/9/2R6/9/9/9/9/4R4/4K4 w - - 0 1',
-      sideToMove: 'red',
-      solutionIccs: ['c6c9'],
-    },
-    {
-      title: '重复种子题',
-      category: 'tactics',
-      difficulty: '基础',
-      stars: 2,
-      fen: '3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4 w - - 0 1',
-      sideToMove: 'red',
-      solutionIccs: ['c6c9'],
-    },
-  ]);
-
-  assert.equal(importRes.importedCount, 1);
-  assert.equal(importRes.skippedDuplicateCount, 1);
-
-  // Multi-game PGN import into draft pack deduplicates on second import
-  const { packs } = await client.getContentPacks();
-  const draftPack = packs.find((p) => p.status === 'draft')!;
   const multiPgn = `[Event "测试第一局"]\n[Red "甲"]\n[Black "乙"]\n[Result "1-0"]\n1. h2e2 h7e7\n\n[Event "测试第二局"]\n[Red "丙"]\n[Black "丁"]\n[Result "0-1"]\n1. g3g4 c6c5`;
-  const pgnRes1 = await client.importPackGames(draftPack.id, { pgnText: multiPgn });
-  assert.equal(pgnRes1.importedCount, 2);
-  assert.equal(pgnRes1.skippedDuplicateCount, 0);
-
-  const pgnRes2 = await client.importPackGames(draftPack.id, { pgnText: multiPgn });
-  assert.equal(pgnRes2.importedCount, 0);
-  assert.equal(pgnRes2.skippedDuplicateCount, 2);
+  const games = splitMultiGamePgn(multiPgn);
+  assert.equal(games.length, 2);
+  assert.equal(games[0].redPlayer, '甲');
+  assert.equal(games[1].blackPlayer, '丁');
+  assert.notEqual(games[0].fingerprint, games[1].fingerprint);
 });
 
 test('getTodayIsoUtc8 and addDaysToIsoDate handle UTC midnight and leap-year boundaries strictly in UTC+8', async () => {

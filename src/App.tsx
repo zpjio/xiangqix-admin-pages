@@ -10,7 +10,6 @@ import { ToastStack } from './components/ToastStack';
 import { UsersView } from './components/UsersView';
 import {
   LiveAdminApiClient,
-  MockAdminApiClient,
   getStoredSessionToken,
   setStoredSessionToken,
   type AdminApiClient,
@@ -18,7 +17,6 @@ import {
 import type {
   AdminTab,
   AuditLogEntry,
-  DataSourceMode,
   OverviewResponse,
   ThemeMode,
   ToastItem,
@@ -36,21 +34,10 @@ function readInitialTheme(): ThemeMode {
   return 'dark';
 }
 
-function hasAutostartParam(): boolean {
-  try {
-    return new URLSearchParams(window.location.search).get('autostart') === '1';
-  } catch {
-    return false;
-  }
-}
-
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
-  const [dataMode, setDataMode] = useState<DataSourceMode>(() =>
-    hasAutostartParam() ? 'mock' : getStoredSessionToken() ? 'live' : 'mock',
-  );
   const [authenticated, setAuthenticated] = useState<boolean>(
-    () => hasAutostartParam() || Boolean(getStoredSessionToken()),
+    () => Boolean(getStoredSessionToken()),
   );
   const [authError, setAuthError] = useState<string>('');
 
@@ -79,10 +66,6 @@ export default function App() {
   // Toast notifications with timer cleanup
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  const mockClientRef = useRef<MockAdminApiClient | null>(null);
-  if (!mockClientRef.current) {
-    mockClientRef.current = new MockAdminApiClient();
-  }
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -134,12 +117,10 @@ export default function App() {
     setAuthError(msg);
   }, []);
 
-  const api: AdminApiClient = useMemo(() => {
-    if (dataMode === 'mock') {
-      return mockClientRef.current!;
-    }
-    return new LiveAdminApiClient('', handleUnauthorized);
-  }, [dataMode, handleUnauthorized]);
+  const api: AdminApiClient = useMemo(
+    () => new LiveAdminApiClient('', handleUnauthorized),
+    [handleUnauthorized],
+  );
 
   const loadOverviewBundle = useCallback(async () => {
     if (!authenticated) return;
@@ -176,18 +157,10 @@ export default function App() {
   const handleLiveLogin = async (token: string) => {
     const client = new LiveAdminApiClient('', handleUnauthorized);
     const res = await client.login(token);
-    setDataMode('live');
     setAccessMode(res.accessMode || 'public');
     setAuthError('');
     setAuthenticated(true);
     pushToast('已验证管理员密钥并进入后台', 'success');
-  };
-
-  const handleEnterMockSandbox = () => {
-    setDataMode('mock');
-    setAuthError('');
-    setAuthenticated(true);
-    pushToast('已进入本地演示沙盒', 'info');
   };
 
   const handleLogout = async () => {
@@ -236,7 +209,6 @@ export default function App() {
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           initialError={authError}
           onLiveLogin={handleLiveLogin}
-          onEnterMockSandbox={handleEnterMockSandbox}
         />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </>

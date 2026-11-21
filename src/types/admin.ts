@@ -1,4 +1,3 @@
-export type DataSourceMode = 'mock' | 'live';
 export type ThemeMode = 'dark' | 'light';
 export type AdminTab = 'overview' | 'users' | 'codes' | 'sync' | 'content' | 'audit';
 
