@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   Activity,
+  BellRing,
   BookOpen,
   Cloud,
   KeyRound,
@@ -38,6 +39,7 @@ const NAV_ITEMS: {
   { id: 'overview', label: '运行总览', shortLabel: '总览', icon: Activity },
   { id: 'users', label: '注册用户与会员', shortLabel: '用户', icon: Users },
   { id: 'orders', label: '订单与定价', shortLabel: '定价', icon: Receipt },
+  { id: 'messages', label: '消息推送', shortLabel: '消息', icon: BellRing },
   { id: 'codes', label: '兑换码批次', shortLabel: '兑换码', icon: KeyRound },
   { id: 'sync', label: '云端同步数据', shortLabel: '云数据', icon: Cloud },
   { id: 'content', label: '内容与谱包发布', shortLabel: '内容', icon: BookOpen },

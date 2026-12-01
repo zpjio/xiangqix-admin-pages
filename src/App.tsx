@@ -4,6 +4,7 @@ import { AuditLogsView } from './components/AuditLogsView';
 import { BillingOrdersView } from './components/BillingOrdersView';
 import { ContentPublishingView } from './components/ContentPublishingView';
 import { LoginGate } from './components/LoginGate';
+import { MessagesAdminView } from './components/MessagesAdminView';
 import { OverviewView } from './components/OverviewView';
 import { RedeemCodesView } from './components/RedeemCodesView';
 import { SyncRecordsView } from './components/SyncRecordsView';
@@ -259,6 +260,14 @@ export default function App() {
             api={api}
             refreshSignal={refreshSignal}
             onInspectUser={handleInspectUserFromAnywhere}
+            onNotify={pushToast}
+          />
+        )}
+
+        {activeTab === 'messages' && (
+          <MessagesAdminView
+            api={api}
+            refreshSignal={refreshSignal}
             onNotify={pushToast}
           />
         )}

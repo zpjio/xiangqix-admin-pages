@@ -1,5 +1,5 @@
 export type ThemeMode = 'dark' | 'light';
-export type AdminTab = 'overview' | 'users' | 'orders' | 'codes' | 'sync' | 'content' | 'audit';
+export type AdminTab = 'overview' | 'users' | 'orders' | 'messages' | 'codes' | 'sync' | 'content' | 'audit';
 
 export type PlanCode = 'member_yearly' | 'member' | 'free';
 export type UserStatus = 'active' | 'banned';
@@ -48,6 +48,46 @@ export interface AdminBillingSku {
   active: boolean;
   includesLinkAutoPlay: boolean;
   updatedAt: number;
+}
+
+export interface AdminMessageCampaign {
+  id: string;
+  category: 'system' | 'membership' | 'promo' | 'content' | string;
+  title: string;
+  body: string;
+  audience: 'all' | 'free' | 'member' | 'member_only' | 'member_yearly' | 'expiring_soon' | string;
+  platforms: string[];
+  actionType: 'none' | 'open_upgrade' | 'open_url' | 'open_sync' | string;
+  actionLabel?: string | null;
+  actionTarget?: string | null;
+  active: boolean;
+  readCount: number;
+  publishedAt: number;
+  expiresAt?: number | null;
+  createdAt: number;
+}
+
+export interface AdminBroadcastPayload {
+  category: 'system' | 'membership' | 'promo' | 'content';
+  title: string;
+  body: string;
+  audience: 'all' | 'free' | 'member' | 'member_only' | 'member_yearly' | 'expiring_soon';
+  platforms: string[];
+  actionType?: 'none' | 'open_upgrade' | 'open_url' | 'open_sync';
+  actionLabel?: string;
+  actionTarget?: string;
+  expiresInDays?: number;
+}
+
+export interface AdminDirectMessagePayload {
+  userId: string;
+  category: 'system' | 'membership' | 'promo' | 'content';
+  title: string;
+  body: string;
+  platforms: string[];
+  actionType?: 'none' | 'open_upgrade' | 'open_url' | 'open_sync';
+  actionLabel?: string;
+  actionTarget?: string;
 }
 
 export interface CreateBillingSkuPayload {

@@ -3,6 +3,9 @@ import { sha256Hex } from '../lib/format';
 import type {
   AdminBillingOrder,
   AdminBillingSku,
+  AdminBroadcastPayload,
+  AdminDirectMessagePayload,
+  AdminMessageCampaign,
   AdminUserSummary,
   AuditLogEntry,
   ContentPack,
@@ -89,6 +92,10 @@ export interface AdminApiClient {
   getBillingSkus(): Promise<{ skus: AdminBillingSku[] }>;
   createBillingSku(payload: CreateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
   updateBillingSku(code: string, payload: UpdateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
+  getMessageCampaigns(): Promise<{ campaigns: AdminMessageCampaign[] }>;
+  broadcastMessage(payload: AdminBroadcastPayload): Promise<{ campaign: AdminMessageCampaign }>;
+  sendDirectMessage(payload: AdminDirectMessagePayload): Promise<{ messageId: string }>;
+  toggleMessageCampaign(campaignId: string, active: boolean): Promise<void>;
 }
 
 const SESSION_KEY = 'xqx_admin_session_v1';
@@ -454,5 +461,30 @@ export class LiveAdminApiClient implements AdminApiClient {
         body: JSON.stringify(payload),
       },
     );
+  }
+
+  getMessageCampaigns() {
+    return this.request<{ campaigns: AdminMessageCampaign[] }>('/v1/admin/messages');
+  }
+
+  broadcastMessage(payload: AdminBroadcastPayload) {
+    return this.request<{ campaign: AdminMessageCampaign }>('/v1/admin/messages/broadcast', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  sendDirectMessage(payload: AdminDirectMessagePayload) {
+    return this.request<{ messageId: string }>('/v1/admin/messages/direct', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  toggleMessageCampaign(campaignId: string, active: boolean) {
+    return this.request<void>(`/v1/admin/messages/campaigns/${encodeURIComponent(campaignId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active }),
+    });
   }
 }
