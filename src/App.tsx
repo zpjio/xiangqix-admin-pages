@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminShell } from './components/AdminShell';
 import { AuditLogsView } from './components/AuditLogsView';
+import { BillingOrdersView } from './components/BillingOrdersView';
 import { ContentPublishingView } from './components/ContentPublishingView';
 import { LoginGate } from './components/LoginGate';
 import { OverviewView } from './components/OverviewView';
@@ -250,6 +251,14 @@ export default function App() {
             onJumpToSync={handleJumpToSync}
             onNotify={pushToast}
             onDataMutated={handleDataMutated}
+          />
+        )}
+
+        {activeTab === 'orders' && (
+          <BillingOrdersView
+            api={api}
+            refreshSignal={refreshSignal}
+            onInspectUser={handleInspectUserFromAnywhere}
           />
         )}
 

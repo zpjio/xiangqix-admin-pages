@@ -1,7 +1,7 @@
 export type ThemeMode = 'dark' | 'light';
-export type AdminTab = 'overview' | 'users' | 'codes' | 'sync' | 'content' | 'audit';
+export type AdminTab = 'overview' | 'users' | 'orders' | 'codes' | 'sync' | 'content' | 'audit';
 
-export type PlanCode = 'member' | 'free';
+export type PlanCode = 'member_yearly' | 'member' | 'free';
 export type UserStatus = 'active' | 'banned';
 export type SyncEntityType = 'game' | 'folder' | 'bookmark' | 'mistake_card' | 'pref' | 'kv';
 
@@ -11,6 +11,27 @@ export interface AdminFeatures {
   qrWeappLoginEnabled: boolean;
   emailLoginEnabled: boolean;
   redeemUiEnabled: boolean;
+  billingEnabled?: boolean;
+}
+
+export interface AdminBillingOrder {
+  orderId: string;
+  outTradeNo: string;
+  userId: string;
+  userNickname: string;
+  skuCode: string;
+  skuName: string;
+  planCode: string;
+  amountCents: number;
+  amountYuan: string;
+  channel: string;
+  provider: string;
+  providerOrderId?: string | null;
+  remarkCode?: string | null;
+  status: string;
+  entitlementId?: string | null;
+  paidAt?: number | null;
+  createdAt: number;
 }
 
 export interface OverviewResponse {

@@ -292,14 +292,23 @@ export function UsersView({
   };
 
   const renderPlanSummary = (u: AdminUserSummary) => {
-    if (u.planCode !== 'member') {
+    if (u.planCode === 'free') {
       return <span className="text-[12px] text-[var(--xq-text-muted)]">免费账号</span>;
+    }
+    const planLabel = u.planCode === 'member_yearly' ? 'Pro 年卡/终身' : 'Pro 月/季卡';
+    if (u.planExpiresAt === null) {
+      return (
+        <div>
+          <div className="text-[12px] font-semibold text-[var(--xq-accent)]">{planLabel}</div>
+          <div className="font-mono-num text-[11px] mt-0.5 text-emerald-400 font-medium">永久有效</div>
+        </div>
+      );
     }
     const daysLeft = getDaysRemaining(u.planExpiresAt);
     const expiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= 7;
     return (
       <div>
-        <div className="text-[12px] font-semibold text-[var(--xq-accent)]">象棋X 会员</div>
+        <div className="text-[12px] font-semibold text-[var(--xq-accent)]">{planLabel}</div>
         <div
           className={`font-mono-num text-[11px] mt-0.5 ${
             expiringSoon ? 'text-[var(--xq-amber)] font-medium' : 'text-[var(--xq-text-muted)]'
@@ -854,7 +863,11 @@ export function UsersView({
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-x-1.5">
                           <span className="font-semibold text-[var(--xq-accent)]">
-                            {ent.planCode === 'member' ? '象棋X 会员' : ent.planCode}
+                            {ent.planCode === 'member_yearly'
+                              ? '象棋X Pro 年卡/终身'
+                              : ent.planCode === 'member'
+                                ? '象棋X Pro'
+                                : ent.planCode}
                           </span>
                           <span className="text-[var(--xq-text-muted)]">·</span>
                           <span

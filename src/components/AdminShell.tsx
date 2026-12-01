@@ -7,6 +7,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Receipt,
   RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
@@ -36,6 +37,7 @@ const NAV_ITEMS: {
 }[] = [
   { id: 'overview', label: '运行总览', shortLabel: '总览', icon: Activity },
   { id: 'users', label: '注册用户与会员', shortLabel: '用户', icon: Users },
+  { id: 'orders', label: '续费订单流水', shortLabel: '订单', icon: Receipt },
   { id: 'codes', label: '兑换码批次', shortLabel: '兑换码', icon: KeyRound },
   { id: 'sync', label: '云端同步数据', shortLabel: '云数据', icon: Cloud },
   { id: 'content', label: '内容与谱包发布', shortLabel: '内容', icon: BookOpen },

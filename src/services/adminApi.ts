@@ -1,6 +1,7 @@
 import { normalizeRedeemCode, resolveDailyPuzzleForDate } from '../lib/adminLogic';
 import { sha256Hex } from '../lib/format';
 import type {
+  AdminBillingOrder,
   AdminUserSummary,
   AuditLogEntry,
   ContentPack,
@@ -81,6 +82,7 @@ export interface AdminApiClient {
   deleteDailyPuzzle(id: string): Promise<void>;
   previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution>;
   getAuditLogs(limit?: number): Promise<{ logs: AuditLogEntry[] }>;
+  getBillingOrders(params?: { status?: string; limit?: number }): Promise<{ orders: AdminBillingOrder[] }>;
 }
 
 const SESSION_KEY = 'xqx_admin_session_v1';
@@ -417,5 +419,13 @@ export class LiveAdminApiClient implements AdminApiClient {
 
   getAuditLogs(limit = 80) {
     return this.request<{ logs: AuditLogEntry[] }>(`/v1/admin/audit-logs?limit=${limit}`);
+  }
+
+  getBillingOrders(params?: { status?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request<{ orders: AdminBillingOrder[] }>(`/v1/admin/billing/orders${suffix}`);
   }
 }
