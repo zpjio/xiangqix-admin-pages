@@ -34,6 +34,49 @@ export interface AdminBillingOrder {
   createdAt: number;
 }
 
+export interface AdminBillingSku {
+  code: string;
+  name: string;
+  description: string;
+  planCode: 'member' | 'member_yearly' | string;
+  durationDays: number | null;
+  priceCents: number;
+  originalPriceCents: number | null;
+  badge: string | null;
+  recommended: boolean;
+  sortOrder: number;
+  active: boolean;
+  includesLinkAutoPlay: boolean;
+  updatedAt: number;
+}
+
+export interface CreateBillingSkuPayload {
+  code: string;
+  name: string;
+  description: string;
+  planCode: 'member' | 'member_yearly';
+  durationDays: number | null;
+  priceCents: number;
+  originalPriceCents: number | null;
+  badge: string | null;
+  recommended: boolean;
+  sortOrder: number;
+  active: boolean;
+}
+
+export interface UpdateBillingSkuPayload {
+  name?: string;
+  description?: string;
+  planCode?: 'member' | 'member_yearly';
+  durationDays?: number | null;
+  priceCents?: number;
+  originalPriceCents?: number | null;
+  badge?: string | null;
+  recommended?: boolean;
+  sortOrder?: number;
+  active?: boolean;
+}
+
 export interface OverviewResponse {
   accessMode: 'public' | 'loopback' | string;
   totalUsers: number;

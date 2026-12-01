@@ -259,6 +259,7 @@ export default function App() {
             api={api}
             refreshSignal={refreshSignal}
             onInspectUser={handleInspectUserFromAnywhere}
+            onNotify={pushToast}
           />
         )}
 

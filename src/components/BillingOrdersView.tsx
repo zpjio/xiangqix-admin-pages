@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, Receipt } from 'lucide-react';
+import { RefreshCw, Receipt, SlidersHorizontal } from 'lucide-react';
 import type { AdminApiClient } from '../services/adminApi';
-import type { AdminBillingOrder } from '../types/admin';
+import type { AdminBillingOrder, ToastItem } from '../types/admin';
+import { BillingSkusPanel } from './BillingSkusPanel';
 
 interface BillingOrdersViewProps {
   api: AdminApiClient;
   refreshSignal: number;
   onInspectUser: (userId: string) => void;
+  onNotify: (message: string, tone?: ToastItem['tone']) => void;
 }
 
 const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
@@ -31,13 +33,16 @@ export function BillingOrdersView({
   api,
   refreshSignal,
   onInspectUser,
+  onNotify,
 }: BillingOrdersViewProps) {
+  const [subTab, setSubTab] = useState<'orders' | 'skus'>('skus');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [orders, setOrders] = useState<AdminBillingOrder[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (subTab !== 'orders') return;
     let alive = true;
     setLoading(true);
     setError(null);
@@ -55,7 +60,7 @@ export function BillingOrdersView({
     return () => {
       alive = false;
     };
-  }, [api, statusFilter, refreshSignal]);
+  }, [api, statusFilter, refreshSignal, subTab]);
 
   const paidTotalCents = orders
     .filter((o) => o.status === 'paid')
@@ -67,29 +72,63 @@ export function BillingOrdersView({
         <div>
           <h2 className="text-lg font-semibold text-[var(--xq-text-primary)] flex items-center gap-2">
             <Receipt className="h-5 w-5 text-[var(--xq-accent)]" />
-            <span>DoloPay 续费订单流水</span>
+            <span>订单与 Pro 会员定价</span>
           </h2>
-          <p className="text-xs text-[var(--xq-text-muted)] mt-0.5">
-            当前列表共 {orders.length} 笔，已核销净额 ¥{(paidTotalCents / 100).toFixed(2)}
-          </p>
+          {subTab === 'orders' && (
+            <p className="text-xs text-[var(--xq-text-muted)] mt-0.5">
+              当前列表共 {orders.length} 笔，已核销净额 ¥{(paidTotalCents / 100).toFixed(2)}
+            </p>
+          )}
         </div>
-        <div className="flex items-center gap-2">
-          {(['all', 'awaiting_approval', 'paid', 'pending', 'expired'] as const).map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
-                statusFilter === st
-                  ? 'border-[var(--xq-accent)] bg-[var(--xq-accent)]/15 text-[var(--xq-text-primary)] font-medium'
-                  : 'border-[var(--xq-border)] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
-              }`}
-            >
-              {st === 'all' ? '全部' : STATUS_LABEL[st]?.label ?? st}
-            </button>
-          ))}
+
+        <div className="flex items-center gap-1 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setSubTab('skus')}
+            className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+              subTab === 'skus'
+                ? 'bg-[var(--xq-accent)] text-black font-semibold'
+                : 'text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>套餐与定价配置</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('orders')}
+            className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+              subTab === 'orders'
+                ? 'bg-[var(--xq-accent)] text-black font-semibold'
+                : 'text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
+            }`}
+          >
+            <Receipt className="h-3.5 w-3.5" />
+            <span>续费订单流水</span>
+          </button>
         </div>
       </div>
+
+      {subTab === 'skus' ? (
+        <BillingSkusPanel api={api} refreshSignal={refreshSignal} onNotify={onNotify} />
+      ) : (
+        <>
+          <div className="flex items-center gap-2">
+            {(['all', 'awaiting_approval', 'paid', 'pending', 'expired'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
+                  statusFilter === st
+                    ? 'border-[var(--xq-accent)] bg-[var(--xq-accent)]/15 text-[var(--xq-text-primary)] font-medium'
+                    : 'border-[var(--xq-border)] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
+                }`}
+              >
+                {st === 'all' ? '全部' : STATUS_LABEL[st]?.label ?? st}
+              </button>
+            ))}
+          </div>
 
       {error && (
         <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs text-rose-400">
@@ -165,6 +204,8 @@ export function BillingOrdersView({
           </table>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

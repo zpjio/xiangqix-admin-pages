@@ -2,10 +2,12 @@ import { normalizeRedeemCode, resolveDailyPuzzleForDate } from '../lib/adminLogi
 import { sha256Hex } from '../lib/format';
 import type {
   AdminBillingOrder,
+  AdminBillingSku,
   AdminUserSummary,
   AuditLogEntry,
   ContentPack,
   ContentPackGame,
+  CreateBillingSkuPayload,
   CreateContentPackPayload,
   DailyPuzzleOverride,
   DailyPuzzleResolution,
@@ -23,6 +25,7 @@ import type {
   SyncEntityType,
   SyncRecordDetail,
   SyncRecordSummary,
+  UpdateBillingSkuPayload,
   UpsertDailyPuzzlePayload,
   UserDetailResponse,
   UserStatus,
@@ -83,6 +86,9 @@ export interface AdminApiClient {
   previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution>;
   getAuditLogs(limit?: number): Promise<{ logs: AuditLogEntry[] }>;
   getBillingOrders(params?: { status?: string; limit?: number }): Promise<{ orders: AdminBillingOrder[] }>;
+  getBillingSkus(): Promise<{ skus: AdminBillingSku[] }>;
+  createBillingSku(payload: CreateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
+  updateBillingSku(code: string, payload: UpdateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
 }
 
 const SESSION_KEY = 'xqx_admin_session_v1';
@@ -427,5 +433,26 @@ export class LiveAdminApiClient implements AdminApiClient {
     if (params?.limit) qs.set('limit', String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return this.request<{ orders: AdminBillingOrder[] }>(`/v1/admin/billing/orders${suffix}`);
+  }
+
+  getBillingSkus() {
+    return this.request<{ skus: AdminBillingSku[] }>('/v1/admin/billing/skus');
+  }
+
+  createBillingSku(payload: CreateBillingSkuPayload) {
+    return this.request<{ sku: AdminBillingSku }>('/v1/admin/billing/skus', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateBillingSku(code: string, payload: UpdateBillingSkuPayload) {
+    return this.request<{ sku: AdminBillingSku }>(
+      `/v1/admin/billing/skus/${encodeURIComponent(code)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
   }
 }
