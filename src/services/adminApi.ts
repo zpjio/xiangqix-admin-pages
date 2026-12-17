@@ -14,6 +14,7 @@ import type {
   CreateContentPackPayload,
   DailyPuzzleOverride,
   DailyPuzzleResolution,
+  DownloadChannel,
   DownloadStats,
   GenerateCodesPayload,
   GenerateCodesResponse,
@@ -30,6 +31,7 @@ import type {
   SyncRecordDetail,
   SyncRecordSummary,
   UpdateBillingSkuPayload,
+  UpdateDownloadChannelPayload,
   UpsertDailyPuzzlePayload,
   UserDetailResponse,
   UserStatus,
@@ -98,6 +100,8 @@ export interface AdminApiClient {
   broadcastMessage(payload: AdminBroadcastPayload): Promise<{ campaign: AdminMessageCampaign }>;
   sendDirectMessage(payload: AdminDirectMessagePayload): Promise<{ messageId: string }>;
   toggleMessageCampaign(campaignId: string, active: boolean): Promise<void>;
+  getDownloadChannel(): Promise<DownloadChannel>;
+  updateDownloadChannel(payload: UpdateDownloadChannelPayload): Promise<DownloadChannel>;
 }
 
 const SESSION_KEY = 'xqx_admin_session_v1';
@@ -438,6 +442,17 @@ export class LiveAdminApiClient implements AdminApiClient {
 
   getDownloadStats(days = 30) {
     return this.request<DownloadStats>(`/v1/admin/downloads?days=${days}`);
+  }
+
+  getDownloadChannel() {
+    return this.request<DownloadChannel>('/v1/admin/download-channel');
+  }
+
+  updateDownloadChannel(payload: UpdateDownloadChannelPayload) {
+    return this.request<DownloadChannel>('/v1/admin/download-channel', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   }
 
   getBillingOrders(params?: { status?: string; limit?: number }) {

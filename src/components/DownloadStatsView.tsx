@@ -3,6 +3,7 @@ import { Download, RefreshCw } from 'lucide-react';
 import { formatDateTime } from '../lib/format';
 import type { AdminApiClient } from '../services/adminApi';
 import type { DownloadStats } from '../types/admin';
+import { DownloadChannelView } from './DownloadChannelView';
 
 interface DownloadStatsViewProps {
   api: AdminApiClient;
@@ -66,6 +67,9 @@ export function DownloadStatsView({ api, refreshSignal }: DownloadStatsViewProps
 
   return (
     <div className="space-y-4">
+      {/* 下载通道切换开关 */}
+      <DownloadChannelView api={api} refreshSignal={refreshSignal} />
+
       {/* 窗口选择 */}
       <section
         aria-label="下载统计筛选"

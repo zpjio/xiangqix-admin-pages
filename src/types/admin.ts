@@ -2,7 +2,7 @@ export type ThemeMode = 'dark' | 'light';
 export type AdminTab = 'overview' | 'users' | 'orders' | 'messages' | 'codes' | 'sync' | 'content' | 'downloads' | 'audit';
 
 export type DownloadPlatform = 'macos' | 'windows' | 'linux' | 'other';
-export type DownloadSource = 'website' | 'desktop' | 'other';
+export type DownloadSource = 'website' | 'desktop' | 'cdn' | 'other';
 
 export interface DownloadFileStat {
   fileKey: string;
@@ -26,6 +26,22 @@ export interface DownloadStats {
   byFile: DownloadFileStat[];
   byDay: DownloadDayStat[];
   byPlatform: DownloadPlatformStat[];
+}
+
+export type DownloadChannelMode = 'ecs' | 'cdn';
+
+export interface DownloadChannel {
+  mode: DownloadChannelMode;
+  cdnBase: string;
+  /** 是否已配置 URL 鉴权密钥（不回显密钥明文） */
+  cdnAuthConfigured: boolean;
+}
+
+export interface UpdateDownloadChannelPayload {
+  mode?: DownloadChannelMode;
+  cdnBase?: string;
+  cdnAuthKeyA?: string;
+  cdnAuthKeyB?: string;
 }
 
 export type PlanCode = 'member_yearly' | 'member' | 'free';
