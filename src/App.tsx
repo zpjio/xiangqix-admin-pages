@@ -3,6 +3,7 @@ import { AdminShell } from './components/AdminShell';
 import { AuditLogsView } from './components/AuditLogsView';
 import { BillingOrdersView } from './components/BillingOrdersView';
 import { ContentPublishingView } from './components/ContentPublishingView';
+import { DownloadStatsView } from './components/DownloadStatsView';
 import { LoginGate } from './components/LoginGate';
 import { MessagesAdminView } from './components/MessagesAdminView';
 import { OverviewView } from './components/OverviewView';
@@ -300,6 +301,10 @@ export default function App() {
             onNotify={pushToast}
             onDataMutated={handleDataMutated}
           />
+        )}
+
+        {activeTab === 'downloads' && (
+          <DownloadStatsView api={api} refreshSignal={refreshSignal} />
         )}
 
         {activeTab === 'audit' && (

@@ -4,6 +4,7 @@ import {
   BellRing,
   BookOpen,
   Cloud,
+  Download,
   KeyRound,
   LogOut,
   Menu,
@@ -43,6 +44,7 @@ const NAV_ITEMS: {
   { id: 'codes', label: '兑换码批次', shortLabel: '兑换码', icon: KeyRound },
   { id: 'sync', label: '云端同步数据', shortLabel: '云数据', icon: Cloud },
   { id: 'content', label: '内容与谱包发布', shortLabel: '内容', icon: BookOpen },
+  { id: 'downloads', label: '下载统计', shortLabel: '下载', icon: Download },
   { id: 'audit', label: '安全审计日志', shortLabel: '审计', icon: ShieldAlert },
 ];
 

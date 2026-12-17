@@ -1,5 +1,32 @@
 export type ThemeMode = 'dark' | 'light';
-export type AdminTab = 'overview' | 'users' | 'orders' | 'messages' | 'codes' | 'sync' | 'content' | 'audit';
+export type AdminTab = 'overview' | 'users' | 'orders' | 'messages' | 'codes' | 'sync' | 'content' | 'downloads' | 'audit';
+
+export type DownloadPlatform = 'macos' | 'windows' | 'linux' | 'other';
+export type DownloadSource = 'website' | 'desktop' | 'other';
+
+export interface DownloadFileStat {
+  fileKey: string;
+  count: number;
+  lastAt: number;
+}
+
+export interface DownloadDayStat {
+  day: string;
+  count: number;
+}
+
+export interface DownloadPlatformStat {
+  platform: string;
+  count: number;
+}
+
+export interface DownloadStats {
+  days: number;
+  total: number;
+  byFile: DownloadFileStat[];
+  byDay: DownloadDayStat[];
+  byPlatform: DownloadPlatformStat[];
+}
 
 export type PlanCode = 'member_yearly' | 'member' | 'free';
 export type UserStatus = 'active' | 'banned';

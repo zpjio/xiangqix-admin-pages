@@ -14,6 +14,7 @@ import type {
   CreateContentPackPayload,
   DailyPuzzleOverride,
   DailyPuzzleResolution,
+  DownloadStats,
   GenerateCodesPayload,
   GenerateCodesResponse,
   ImportPackGamesResponse,
@@ -88,6 +89,7 @@ export interface AdminApiClient {
   deleteDailyPuzzle(id: string): Promise<void>;
   previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution>;
   getAuditLogs(limit?: number): Promise<{ logs: AuditLogEntry[] }>;
+  getDownloadStats(days?: number): Promise<DownloadStats>;
   getBillingOrders(params?: { status?: string; limit?: number }): Promise<{ orders: AdminBillingOrder[] }>;
   getBillingSkus(): Promise<{ skus: AdminBillingSku[] }>;
   createBillingSku(payload: CreateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
@@ -432,6 +434,10 @@ export class LiveAdminApiClient implements AdminApiClient {
 
   getAuditLogs(limit = 80) {
     return this.request<{ logs: AuditLogEntry[] }>(`/v1/admin/audit-logs?limit=${limit}`);
+  }
+
+  getDownloadStats(days = 30) {
+    return this.request<DownloadStats>(`/v1/admin/downloads?days=${days}`);
   }
 
   getBillingOrders(params?: { status?: string; limit?: number }) {
