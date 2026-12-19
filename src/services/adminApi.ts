@@ -14,6 +14,7 @@ import type {
   CreateContentPackPayload,
   DailyPuzzleOverride,
   DailyPuzzleResolution,
+  DownloadCategory,
   DownloadChannel,
   DownloadStats,
   GenerateCodesPayload,
@@ -91,7 +92,7 @@ export interface AdminApiClient {
   deleteDailyPuzzle(id: string): Promise<void>;
   previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution>;
   getAuditLogs(limit?: number): Promise<{ logs: AuditLogEntry[] }>;
-  getDownloadStats(days?: number): Promise<DownloadStats>;
+  getDownloadStats(days?: number, category?: DownloadCategory): Promise<DownloadStats>;
   getBillingOrders(params?: { status?: string; limit?: number }): Promise<{ orders: AdminBillingOrder[] }>;
   getBillingSkus(): Promise<{ skus: AdminBillingSku[] }>;
   createBillingSku(payload: CreateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
@@ -440,8 +441,9 @@ export class LiveAdminApiClient implements AdminApiClient {
     return this.request<{ logs: AuditLogEntry[] }>(`/v1/admin/audit-logs?limit=${limit}`);
   }
 
-  getDownloadStats(days = 30) {
-    return this.request<DownloadStats>(`/v1/admin/downloads?days=${days}`);
+  getDownloadStats(days = 30, category: DownloadCategory = 'installers') {
+    const qs = new URLSearchParams({ days: String(days), category });
+    return this.request<DownloadStats>(`/v1/admin/downloads?${qs.toString()}`);
   }
 
   getDownloadChannel() {
