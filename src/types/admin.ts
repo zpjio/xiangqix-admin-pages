@@ -3,6 +3,7 @@ export type AdminTab = 'overview' | 'users' | 'orders' | 'messages' | 'codes' | 
 
 export type DownloadPlatform = 'macos' | 'windows' | 'linux' | 'other';
 export type DownloadSource = 'website' | 'desktop' | 'cdn' | 'other';
+export type DownloadCategory = 'installers' | 'weights' | 'all';
 
 export interface DownloadFileStat {
   fileKey: string;
@@ -20,12 +21,29 @@ export interface DownloadPlatformStat {
   count: number;
 }
 
+export interface DownloadSourceStat {
+  source: string;
+  count: number;
+}
+
+export interface DownloadVersionStat {
+  version: string;
+  count: number;
+  lastAt: number;
+}
+
 export interface DownloadStats {
   days: number;
+  category?: DownloadCategory;
   total: number;
+  uniqueIps?: number;
+  today?: number;
+  yesterday?: number;
   byFile: DownloadFileStat[];
   byDay: DownloadDayStat[];
   byPlatform: DownloadPlatformStat[];
+  bySource?: DownloadSourceStat[];
+  byVersion?: DownloadVersionStat[];
 }
 
 export type DownloadChannelMode = 'ecs' | 'cdn';
@@ -493,4 +511,3 @@ export interface BatchSummary {
   latestCreatedAt: number;
   expiresAt: number | null;
 }
-

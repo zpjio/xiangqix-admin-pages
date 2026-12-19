@@ -304,7 +304,7 @@ export default function App() {
         )}
 
         {activeTab === 'downloads' && (
-          <DownloadStatsView api={api} refreshSignal={refreshSignal} />
+          <DownloadStatsView api={api} refreshSignal={refreshSignal} onNotify={pushToast} />
         )}
 
         {activeTab === 'audit' && (
