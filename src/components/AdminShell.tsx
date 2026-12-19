@@ -9,6 +9,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  MoreHorizontal,
   Receipt,
   RefreshCw,
   ShieldAlert,
@@ -31,22 +32,58 @@ interface AdminShellProps {
   children: ReactNode;
 }
 
-const NAV_ITEMS: {
+interface NavItem {
   id: AdminTab;
   label: string;
   shortLabel: string;
   icon: typeof Activity;
-}[] = [
-  { id: 'overview', label: '运行总览', shortLabel: '总览', icon: Activity },
-  { id: 'users', label: '注册用户与会员', shortLabel: '用户', icon: Users },
-  { id: 'orders', label: '订单与定价', shortLabel: '定价', icon: Receipt },
-  { id: 'messages', label: '消息推送', shortLabel: '消息', icon: BellRing },
-  { id: 'codes', label: '兑换码批次', shortLabel: '兑换码', icon: KeyRound },
-  { id: 'sync', label: '云端同步数据', shortLabel: '云数据', icon: Cloud },
-  { id: 'content', label: '内容与谱包发布', shortLabel: '内容', icon: BookOpen },
-  { id: 'downloads', label: '下载统计', shortLabel: '下载', icon: Download },
-  { id: 'audit', label: '安全审计日志', shortLabel: '审计', icon: ShieldAlert },
+}
+
+interface NavGroup {
+  title: string;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    title: '运营概览',
+    items: [{ id: 'overview', label: '运行总览', shortLabel: '总览', icon: Activity }],
+  },
+  {
+    title: '用户与营收',
+    items: [
+      { id: 'users', label: '注册用户与会员', shortLabel: '用户', icon: Users },
+      { id: 'orders', label: '订单与定价', shortLabel: '订单', icon: Receipt },
+      { id: 'codes', label: '兑换码批次', shortLabel: '兑换码', icon: KeyRound },
+    ],
+  },
+  {
+    title: '内容与分发',
+    items: [
+      { id: 'downloads', label: '下载统计', shortLabel: '下载', icon: Download },
+      { id: 'content', label: '内容与谱包发布', shortLabel: '内容', icon: BookOpen },
+      { id: 'messages', label: '消息推送', shortLabel: '消息', icon: BellRing },
+    ],
+  },
+  {
+    title: '数据与安全',
+    items: [
+      { id: 'sync', label: '云端同步数据', shortLabel: '云数据', icon: Cloud },
+      { id: 'audit', label: '安全审计日志', shortLabel: '审计', icon: ShieldAlert },
+    ],
+  },
 ];
+
+const ALL_NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+/** 移动端底部导航固定 4 个高频核心入口，其余收拢至「更多」弹层 */
+const MOBILE_PRIMARY_IDS: AdminTab[] = ['overview', 'users', 'orders', 'downloads'];
+const MOBILE_PRIMARY_ITEMS: NavItem[] = MOBILE_PRIMARY_IDS.map(
+  (id) => ALL_NAV_ITEMS.find((n) => n.id === id)!,
+);
+const MOBILE_MORE_ITEMS: NavItem[] = ALL_NAV_ITEMS.filter(
+  (n) => !MOBILE_PRIMARY_IDS.includes(n.id),
+);
 
 export function AdminShell({
   activeTab,
@@ -60,7 +97,10 @@ export function AdminShell({
   children,
 }: AdminShellProps) {
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
-  const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+
+  const currentNav = ALL_NAV_ITEMS.find((n) => n.id === activeTab) || ALL_NAV_ITEMS[0];
+  const isMoreTabActive = MOBILE_MORE_ITEMS.some((n) => n.id === activeTab);
 
   const renderEnvControls = () => (
     <div className="space-y-3 border-t border-[var(--xq-border)] pt-4 text-[12px]">
@@ -92,6 +132,45 @@ export function AdminShell({
     </div>
   );
 
+  const renderGroupedNav = (onPicked?: () => void, touchFriendly = false) => (
+    <div className="space-y-4">
+      {NAV_GROUPS.map((group) => (
+        <div key={group.title}>
+          <div className="px-3 pb-1.5 text-[11px] font-medium tracking-wider text-[var(--xq-text-muted)]">
+            {group.title}
+          </div>
+          <div className="space-y-0.5">
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => {
+                    onSelectTab(item.id);
+                    onPicked?.();
+                  }}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 transition-colors whitespace-nowrap ${
+                    touchFriendly ? 'min-h-[44px] py-2.5 text-[14px]' : 'py-2 text-[13px]'
+                  } ${
+                    active
+                      ? 'bg-[var(--xq-accent-soft)] text-[var(--xq-accent)] font-semibold'
+                      : 'text-[var(--xq-text-secondary)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)]'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="min-h-dvh flex bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)]">
       {/* Desktop Permanent Left Sidebar (>= lg) */}
@@ -111,27 +190,8 @@ export function AdminShell({
           </span>
         </div>
 
-        <nav aria-label="后台模块导航" className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                onClick={() => onSelectTab(item.id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[var(--xq-accent-soft)] text-[var(--xq-accent)] font-semibold'
-                    : 'text-[var(--xq-text-secondary)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)]'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
+        <nav aria-label="后台模块导航" className="flex-1 overflow-y-auto px-3 py-4">
+          {renderGroupedNav()}
         </nav>
 
         <div className="px-4 pb-4 shrink-0">{renderEnvControls()}</div>
@@ -168,8 +228,42 @@ export function AdminShell({
               </button>
             </div>
 
-            <nav aria-label="移动与平板导航" className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-              {NAV_ITEMS.map((item) => {
+            <nav aria-label="移动与平板导航" className="flex-1 overflow-y-auto px-3 py-4">
+              {renderGroupedNav(() => setNavDrawerOpen(false), true)}
+            </nav>
+
+            <div className="px-4 pb-5 pb-safe shrink-0">{renderEnvControls()}</div>
+          </aside>
+        </div>
+      )}
+
+      {/* Mobile Bottom Sheet for Secondary Modules (< md) */}
+      {mobileMoreOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex items-end">
+          <div
+            aria-hidden="true"
+            onClick={() => setMobileMoreOpen(false)}
+            className="fixed inset-0 bg-black/55"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="更多管理模块"
+            className="relative z-10 w-full rounded-t-2xl border-t border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-4 pt-4 pb-6 pb-safe shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-[14px] font-semibold">更多模块</span>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label="关闭更多模块"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--xq-text-muted)] hover:bg-[var(--xq-bg-elevated)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {MOBILE_MORE_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 return (
@@ -179,23 +273,21 @@ export function AdminShell({
                     aria-current={active ? 'page' : undefined}
                     onClick={() => {
                       onSelectTab(item.id);
-                      setNavDrawerOpen(false);
+                      setMobileMoreOpen(false);
                     }}
-                    className={`flex w-full min-h-[44px] items-center gap-3 rounded-lg px-3 py-2.5 text-[14px] transition-colors ${
+                    className={`flex min-h-[48px] items-center gap-2.5 rounded-xl border px-3 py-2.5 text-[13px] transition-colors ${
                       active
-                        ? 'bg-[var(--xq-accent-soft)] text-[var(--xq-accent)] font-semibold'
-                        : 'text-[var(--xq-text-secondary)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)]'
+                        ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)] text-[var(--xq-accent)] font-semibold'
+                        : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{item.label}</span>
+                    <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}
-            </nav>
-
-            <div className="px-4 pb-5 pb-safe shrink-0">{renderEnvControls()}</div>
-          </aside>
+            </div>
+          </div>
         </div>
       )}
 
@@ -203,7 +295,6 @@ export function AdminShell({
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Header: 52px on mobile, 56px on md+ */}
         <header className="sticky top-0 z-30 flex h-[52px] md:h-14 items-center justify-between gap-3 border-b border-[var(--xq-border)] bg-[var(--xq-bg-surface)]/95 backdrop-blur-sm px-3 sm:px-5 lg:px-6 shrink-0">
-          {/* Left Zone: Mobile seal+title / Tablet menu+breadcrumb / Desktop breadcrumb */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -232,7 +323,6 @@ export function AdminShell({
             </div>
           </div>
 
-          {/* Right Zone: Clean single-line utility actions */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -262,13 +352,13 @@ export function AdminShell({
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Tab Bar (< md, 58px height; 52+58 = 110px <= 15% of 844px) */}
+      {/* Mobile Fixed Bottom Tab Bar (< md, 5 columns: 4 primary + More) */}
       <nav
         aria-label="底部快捷导航"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--xq-border)] bg-[var(--xq-bg-surface)]/95 backdrop-blur-md pb-safe"
       >
-        <div className="grid grid-cols-6 h-[58px]">
-          {NAV_ITEMS.map((item) => {
+        <div className="grid grid-cols-5 h-[58px]">
+          {MOBILE_PRIMARY_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -276,7 +366,10 @@ export function AdminShell({
                 key={item.id}
                 type="button"
                 aria-current={active ? 'page' : undefined}
-                onClick={() => onSelectTab(item.id)}
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  onSelectTab(item.id);
+                }}
                 className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors ${
                   active
                     ? 'text-[var(--xq-accent)] font-semibold'
@@ -290,6 +383,26 @@ export function AdminShell({
               </button>
             );
           })}
+
+          <button
+            type="button"
+            aria-expanded={mobileMoreOpen}
+            onClick={() => setMobileMoreOpen((v) => !v)}
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors ${
+              isMoreTabActive || mobileMoreOpen
+                ? 'text-[var(--xq-accent)] font-semibold'
+                : 'text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
+            }`}
+          >
+            <MoreHorizontal className="h-[19px] w-[19px]" aria-hidden="true" />
+            <span className="text-[10px] leading-none whitespace-nowrap">更多</span>
+            {isMoreTabActive && (
+              <span
+                aria-hidden="true"
+                className="absolute top-2 right-[28%] h-1.5 w-1.5 rounded-full bg-[var(--xq-accent)]"
+              />
+            )}
+          </button>
         </div>
       </nav>
     </div>

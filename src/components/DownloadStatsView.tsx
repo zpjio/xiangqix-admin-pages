@@ -1,119 +1,294 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Globe,
+  HelpCircle,
+  Layers,
+  Search,
+  TrendingDown,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
 import { formatDateTime } from '../lib/format';
 import type { AdminApiClient } from '../services/adminApi';
-import type { DownloadStats } from '../types/admin';
+import type {
+  DownloadCategory,
+  DownloadFileStat,
+  DownloadStats,
+  ToastItem,
+} from '../types/admin';
 import { DownloadChannelView } from './DownloadChannelView';
 
 interface DownloadStatsViewProps {
   api: AdminApiClient;
   refreshSignal: number;
+  onNotify?: (message: string, tone?: ToastItem['tone']) => void;
 }
 
 const WINDOW_OPTIONS = [7, 30, 90, 365] as const;
 
-const PLATFORM_ROWS: { id: string; label: string }[] = [
-  { id: 'macos', label: 'macOS' },
-  { id: 'windows', label: 'Windows' },
-  { id: 'linux', label: 'Linux' },
-  { id: 'other', label: '其他' },
+const CATEGORY_OPTIONS: { id: DownloadCategory; label: string }[] = [
+  { id: 'installers', label: '安装包' },
+  { id: 'weights', label: 'AI 权重' },
+  { id: 'all', label: '全部对象' },
+];
+
+const PLATFORM_ROWS: { id: string; label: string; barClass: string }[] = [
+  { id: 'windows', label: 'Windows', barClass: 'bg-sky-500' },
+  { id: 'macos', label: 'macOS', barClass: 'bg-[var(--xq-accent-bg)]' },
+  { id: 'linux', label: 'Linux', barClass: 'bg-[var(--xq-jade)]' },
+  { id: 'other', label: '其他', barClass: 'bg-[var(--xq-text-muted)]/60' },
+];
+
+const SOURCE_ROWS: { id: string; label: string; hint: string; barClass: string }[] = [
+  { id: 'website', label: '官网下载', hint: 'xiangqix.com', barClass: 'bg-[var(--xq-accent-bg)]' },
+  { id: 'desktop', label: '桌面端更新', hint: '应用内升级', barClass: 'bg-[var(--xq-jade)]' },
+  { id: 'cdn', label: 'CDN 加速', hint: '302 跳转', barClass: 'bg-amber-500' },
+  { id: 'other', label: '直链 / 其他', hint: '无 Referer 或外部引用', barClass: 'bg-[var(--xq-text-muted)]/60' },
 ];
 
 function fileNameOf(key: string): string {
   return key.split('/').pop() || key;
 }
 
-function percentOf(count: number, total: number): string {
-  if (total <= 0) return '0.0';
-  return ((count / total) * 100).toFixed(1);
+function versionOfKey(key: string): string {
+  if (key.startsWith('dl/')) {
+    const parts = key.split('/');
+    if (parts.length >= 3 && parts[1]) return parts[1];
+  }
+  if (key.startsWith('xqnn/')) {
+    const parts = key.split('/');
+    if (parts.length >= 3 && parts[1]) return parts[1];
+  }
+  return '其他';
 }
 
-export function DownloadStatsView({ api, refreshSignal }: DownloadStatsViewProps) {
+function percentNum(count: number, total: number): number {
+  if (total <= 0) return 0;
+  return (count / total) * 100;
+}
+
+function percentStr(count: number, total: number): string {
+  return percentNum(count, total).toFixed(1);
+}
+
+function shortDayLabel(day: string): string {
+  // YYYY-MM-DD -> MM-DD
+  return day.length >= 10 ? day.slice(5) : day;
+}
+
+interface VersionGroup {
+  version: string;
+  count: number;
+  lastAt: number;
+  files: DownloadFileStat[];
+}
+
+export function DownloadStatsView({
+  api,
+  refreshSignal,
+  onNotify,
+}: DownloadStatsViewProps) {
   const [days, setDays] = useState<number>(30);
+  const [category, setCategory] = useState<DownloadCategory>('installers');
   const [stats, setStats] = useState<DownloadStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
+  const [fileQuery, setFileQuery] = useState('');
+  const [expandedVersions, setExpandedVersions] = useState<Record<string, boolean>>({});
 
   const loadStats = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.getDownloadStats(days);
+      const res = await api.getDownloadStats(days, category);
       setStats(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载下载统计失败');
     } finally {
       setLoading(false);
     }
-  }, [api, days]);
+  }, [api, days, category]);
 
   useEffect(() => {
     loadStats();
   }, [loadStats, refreshSignal]);
 
   const byDay = stats?.byDay ?? [];
+  const total = stats?.total ?? 0;
+  const uniqueIps = stats?.uniqueIps ?? 0;
+  const today = stats?.today ?? 0;
+  const yesterday = stats?.yesterday ?? 0;
+  const busy = loading && !stats;
+
   const maxDayCount = useMemo(
     () => byDay.reduce((max, d) => Math.max(max, d.count), 0),
     [byDay],
   );
+  const peakDay = useMemo(
+    () => byDay.reduce<{ day: string; count: number } | null>((best, d) => {
+      if (!best || d.count > best.count) return d;
+      return best;
+    }, null),
+    [byDay],
+  );
+  const avgPerDay = useMemo(
+    () => (byDay.length > 0 ? total / byDay.length : 0),
+    [total, byDay.length],
+  );
+  const todayDeltaPct = useMemo(() => {
+    if (yesterday <= 0) return today > 0 ? 100 : 0;
+    return Math.round(((today - yesterday) / yesterday) * 100);
+  }, [today, yesterday]);
+
   const platformCount = useMemo(() => {
     const map = new Map<string, number>();
     (stats?.byPlatform ?? []).forEach((p) => map.set(p.platform, p.count));
     return map;
   }, [stats]);
 
-  const total = stats?.total ?? 0;
-  const busy = loading && !stats;
+  const sourceCount = useMemo(() => {
+    const map = new Map<string, number>();
+    (stats?.bySource ?? []).forEach((s) => map.set(s.source, s.count));
+    return map;
+  }, [stats]);
+
+  const filteredFiles = useMemo(() => {
+    const q = fileQuery.trim().toLowerCase();
+    const list = stats?.byFile ?? [];
+    if (!q) return list;
+    return list.filter((f) => f.fileKey.toLowerCase().includes(q));
+  }, [stats, fileQuery]);
+
+  const versionGroups = useMemo<VersionGroup[]>(() => {
+    const map = new Map<string, VersionGroup>();
+    for (const f of filteredFiles) {
+      const ver = versionOfKey(f.fileKey);
+      const existing = map.get(ver);
+      if (existing) {
+        existing.count += f.count;
+        existing.lastAt = Math.max(existing.lastAt, f.lastAt);
+        existing.files.push(f);
+      } else {
+        map.set(ver, {
+          version: ver,
+          count: f.count,
+          lastAt: f.lastAt,
+          files: [f],
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [filteredFiles]);
+
+  // 默认展开前 2 个最高下载量版本
+  useEffect(() => {
+    if (versionGroups.length === 0) return;
+    setExpandedVersions((prev) => {
+      const next = { ...prev };
+      versionGroups.slice(0, 2).forEach((g) => {
+        if (next[g.version] === undefined) next[g.version] = true;
+      });
+      return next;
+    });
+  }, [versionGroups]);
+
+  const toggleVersion = (version: string) => {
+    setExpandedVersions((prev) => ({ ...prev, [version]: !prev[version] }));
+  };
+
+  // SVG 趋势图参数
+  const chartW = 860;
+  const chartH = 190;
+  const padL = 36;
+  const padR = 12;
+  const padT = 16;
+  const padB = 26;
+  const plotW = chartW - padL - padR;
+  const plotH = chartH - padT - padB;
+  const yCeiling = Math.max(4, Math.ceil(maxDayCount * 1.15));
+
+  const xTickStep = useMemo(() => {
+    const n = byDay.length;
+    if (n <= 10) return 1;
+    if (n <= 31) return 5;
+    if (n <= 95) return 14;
+    return 45;
+  }, [byDay.length]);
+
+  const hoveredPoint = hoveredDayIdx !== null ? byDay[hoveredDayIdx] ?? null : null;
 
   return (
     <div className="space-y-4">
-      {/* 下载通道切换开关 */}
-      <DownloadChannelView api={api} refreshSignal={refreshSignal} />
+      {/* 顶部：下载通道管理条 */}
+      <DownloadChannelView api={api} refreshSignal={refreshSignal} onNotify={onNotify} />
 
-      {/* 窗口选择 */}
+      {/* 统一筛选栏：分类切换 + 窗口选择 + 口径提示 */}
       <section
         aria-label="下载统计筛选"
-        className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-3.5 sm:p-4"
+        className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-3.5 py-3 sm:px-4"
       >
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[12px] text-[var(--xq-text-muted)]">统计窗口</span>
+          {/* 分类分段切换 */}
+          <div className="flex flex-wrap items-center gap-2">
             <div
               role="group"
-              aria-label="选择统计窗口天数"
-              className="flex flex-wrap gap-0.5 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5"
+              aria-label="下载对象分类"
+              className="inline-flex rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5"
             >
-              {WINDOW_OPTIONS.map((option) => (
+              {CATEGORY_OPTIONS.map((opt) => (
                 <button
-                  key={option}
+                  key={opt.id}
                   type="button"
-                  aria-pressed={days === option}
-                  onClick={() => setDays(option)}
-                  className={`min-h-[32px] rounded-md px-2.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
-                    days === option
-                      ? 'bg-[var(--xq-bg-surface)] text-[var(--xq-accent)] border border-[var(--xq-border)]'
+                  aria-pressed={category === opt.id}
+                  onClick={() => setCategory(opt.id)}
+                  className={`min-h-[32px] rounded-md px-3 text-[12px] font-medium transition-colors whitespace-nowrap ${
+                    category === opt.id
+                      ? 'bg-[var(--xq-bg-surface)] text-[var(--xq-accent)] border border-[var(--xq-border)] font-semibold'
                       : 'text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
                   }`}
                 >
-                  近 {option} 天
+                  {opt.label}
                 </button>
               ))}
             </div>
+
+            <span
+              title="按北京时间 (UTC+8) 完整自然日统计；GET 200 及 CDN 302 跳转各记 1 次；HEAD 预检与 206 断点续传不重复计数，同 IP+文件 3 秒去重。"
+              className="inline-flex items-center gap-1 text-[11px] text-[var(--xq-text-muted)] cursor-help select-none"
+            >
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">UTC+8 · 3 秒去重</span>
+            </span>
           </div>
 
-          <button
-            type="button"
-            onClick={loadStats}
-            disabled={loading}
-            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[12px] font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] transition-colors disabled:opacity-60 whitespace-nowrap"
+          {/* 窗口天数切换 */}
+          <div
+            role="group"
+            aria-label="选择统计窗口天数"
+            className="inline-flex flex-wrap gap-0.5 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5 self-start sm:self-auto"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>刷新数据</span>
-          </button>
+            {WINDOW_OPTIONS.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={days === option}
+                onClick={() => setDays(option)}
+                className={`min-h-[32px] rounded-md px-2.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
+                  days === option
+                    ? 'bg-[var(--xq-bg-surface)] text-[var(--xq-accent)] border border-[var(--xq-border)] font-semibold'
+                    : 'text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
+                }`}
+              >
+                近 {option} 天
+              </button>
+            ))}
+          </div>
         </div>
-        <p className="mt-3 text-[12px] leading-relaxed text-[var(--xq-text-muted)]">
-          口径：GET /v1/download 且 OSS 返回 200 记一次；HEAD 预检与 206 续传不重复计数，同 IP+文件 3 秒去重。
-        </p>
       </section>
 
       {error && (
@@ -129,105 +304,238 @@ export function DownloadStatsView({ api, refreshSignal }: DownloadStatsViewProps
         </div>
       )}
 
-      {/* 汇总卡 */}
-      <section
-        aria-label="下载总数汇总"
-        className="grid grid-cols-1 sm:grid-cols-3 gap-3"
-      >
+      {/* 4 张核心 KPI 卡片 */}
+      <section aria-label="下载核心指标" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
-          <div className="flex items-center gap-2 text-[12px] text-[var(--xq-text-muted)]">
+          <div className="flex items-center gap-1.5 text-[12px] text-[var(--xq-text-muted)]">
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>窗口内总下载次数</span>
+            <span>窗口总下载量</span>
           </div>
-          <div className="font-mono-num mt-2 text-[28px] font-bold leading-none text-[var(--xq-accent)]">
+          <div className="font-mono-num mt-2 text-[26px] font-bold leading-none text-[var(--xq-accent)]">
             {busy ? '…' : total.toLocaleString()}
           </div>
-          <div className="mt-2 text-[12px] text-[var(--xq-text-muted)]">近 {stats?.days ?? days} 天</div>
-        </div>
-        <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
-          <div className="text-[12px] text-[var(--xq-text-muted)]">有下载记录的天数</div>
-          <div className="font-mono-num mt-2 text-[28px] font-bold leading-none">
-            {busy ? '…' : byDay.filter((d) => d.count > 0).length}
-          </div>
-          <div className="mt-2 text-[12px] text-[var(--xq-text-muted)]">
-            覆盖 {byDay.length} 个自然日
+          <div className="font-mono-num mt-2 text-[11px] text-[var(--xq-text-muted)]">
+            日均 {avgPerDay.toFixed(1)} · 峰值 {maxDayCount.toLocaleString()}
           </div>
         </div>
+
         <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
-          <div className="text-[12px] text-[var(--xq-text-muted)]">单日峰值</div>
-          <div className="font-mono-num mt-2 text-[28px] font-bold leading-none">
-            {busy ? '…' : maxDayCount.toLocaleString()}
+          <div className="flex items-center gap-1.5 text-[12px] text-[var(--xq-text-muted)]">
+            <Users className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>独立 IP（估算 UV）</span>
           </div>
-          <div className="mt-2 text-[12px] text-[var(--xq-text-muted)]">次 / 天</div>
+          <div className="font-mono-num mt-2 text-[26px] font-bold leading-none">
+            {busy ? '…' : uniqueIps.toLocaleString()}
+          </div>
+          <div className="font-mono-num mt-2 text-[11px] text-[var(--xq-text-muted)]">
+            {uniqueIps > 0 ? `人均 ${(total / uniqueIps).toFixed(2)} 次` : '窗口内无独立 IP'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
+          <div className="flex items-center justify-between text-[12px] text-[var(--xq-text-muted)]">
+            <span>今日下载</span>
+            {!busy && (today > 0 || yesterday > 0) && (
+              <span
+                className={`font-mono-num inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  todayDeltaPct >= 0
+                    ? 'bg-[var(--xq-jade)]/15 text-[var(--xq-jade)]'
+                    : 'bg-[var(--xq-crimson)]/15 text-[var(--xq-crimson)]'
+                }`}
+              >
+                {todayDeltaPct >= 0 ? (
+                  <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
+                ) : (
+                  <TrendingDown className="h-2.5 w-2.5" aria-hidden="true" />
+                )}
+                {todayDeltaPct >= 0 ? `+${todayDeltaPct}%` : `${todayDeltaPct}%`}
+              </span>
+            )}
+          </div>
+          <div className="font-mono-num mt-2 text-[26px] font-bold leading-none">
+            {busy ? '…' : today.toLocaleString()}
+          </div>
+          <div className="font-mono-num mt-2 text-[11px] text-[var(--xq-text-muted)]">
+            昨日 {yesterday.toLocaleString()} 次（UTC+8）
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
+          <div className="flex items-center gap-1.5 text-[12px] text-[var(--xq-text-muted)]">
+            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>活跃版本 / 文件</span>
+          </div>
+          <div className="font-mono-num mt-2 text-[26px] font-bold leading-none">
+            {busy ? '…' : `${versionGroups.length}`}
+            <span className="ml-1.5 text-[13px] font-normal text-[var(--xq-text-muted)]">
+              / {stats?.byFile.length ?? 0} 文件
+            </span>
+          </div>
+          <div className="mt-2 text-[11px] text-[var(--xq-text-muted)] truncate">
+            {versionGroups[0]
+              ? `主力 ${versionGroups[0].version}（${percentStr(versionGroups[0].count, total)}%）`
+              : '暂无活跃版本'}
+          </div>
         </div>
       </section>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {/* 近 N 天趋势：纯 CSS 条形，无图表库 */}
-        <section
-          aria-label="每日下载趋势"
-          className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden"
-        >
-          <div className="flex items-center justify-between border-b border-[var(--xq-border)] px-4 py-3">
+      {/* 全宽 SVG 每日趋势图 */}
+      <section
+        aria-label="每日下载趋势图"
+        className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--xq-border)] px-4 py-3">
+          <div className="flex items-center gap-2">
             <h2 className="text-[13px] font-semibold">每日下载趋势</h2>
-            <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
-              峰值 {maxDayCount} 次
-            </span>
+            <span className="text-[11px] text-[var(--xq-text-muted)]">北京时间（UTC+8）</span>
           </div>
-          <div className="max-h-[360px] overflow-y-auto px-4 py-3">
-            {busy ? (
-              <p className="py-8 text-center text-[13px] text-[var(--xq-text-muted)]">加载下载统计中...</p>
-            ) : byDay.length === 0 ? (
-              <p className="py-8 text-center text-[13px] text-[var(--xq-text-muted)]">暂无趋势数据</p>
+          <div className="font-mono-num text-[12px] text-[var(--xq-text-secondary)]">
+            {hoveredPoint ? (
+              <span>
+                {hoveredPoint.day}：<strong className="text-[var(--xq-accent)]">{hoveredPoint.count.toLocaleString()}</strong> 次
+              </span>
+            ) : peakDay && peakDay.count > 0 ? (
+              <span className="text-[var(--xq-text-muted)]">
+                峰值 {peakDay.day}（{peakDay.count.toLocaleString()} 次）
+              </span>
             ) : (
-              <div className="space-y-1.5" role="img" aria-label="按天下载次数条形图">
-                {byDay.map((d) => (
-                  <div key={d.day} className="flex items-center gap-2">
-                    <span className="font-mono-num w-[76px] shrink-0 text-[11px] text-[var(--xq-text-muted)]">
-                      {d.day}
-                    </span>
-                    <div className="h-3 flex-1 overflow-hidden rounded-sm bg-[var(--xq-bg-elevated)]">
-                      <div
-                        className="h-full rounded-sm bg-[var(--xq-accent-bg)] transition-[width] duration-300"
-                        style={{ width: maxDayCount > 0 ? `${(d.count / maxDayCount) * 100}%` : '0%' }}
-                      />
-                    </div>
-                    <span className="font-mono-num w-[42px] shrink-0 text-right text-[11px] text-[var(--xq-text-secondary)]">
-                      {d.count}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              <span className="text-[var(--xq-text-muted)]">暂无峰值</span>
             )}
           </div>
-        </section>
+        </div>
 
-        {/* 平台分布 */}
+        <div className="px-3 py-3 sm:px-4">
+          {busy ? (
+            <div className="py-12 text-center text-[13px] text-[var(--xq-text-muted)]">
+              加载下载趋势中...
+            </div>
+          ) : byDay.length === 0 ? (
+            <div className="py-12 text-center text-[13px] text-[var(--xq-text-muted)]">
+              窗口内暂无趋势数据
+            </div>
+          ) : (
+            <div className="w-full overflow-x-auto">
+              <svg
+                viewBox={`0 0 ${chartW} ${chartH}`}
+                className="w-full min-w-[520px] h-[190px] select-none"
+                role="img"
+                aria-label={`近 ${byDay.length} 天每日下载趋势柱状图`}
+                onMouseLeave={() => setHoveredDayIdx(null)}
+              >
+                {/* 水平参考线 */}
+                {[0, 0.5, 1].map((ratio) => {
+                  const y = padT + plotH * (1 - ratio);
+                  const val = Math.round(yCeiling * ratio);
+                  return (
+                    <g key={ratio}>
+                      <line
+                        x1={padL}
+                        x2={chartW - padR}
+                        y1={y}
+                        y2={y}
+                        stroke="var(--xq-border)"
+                        strokeDasharray={ratio === 0 ? undefined : '3 3'}
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={padL - 6}
+                        y={y + 3.5}
+                        textAnchor="end"
+                        fill="var(--xq-text-muted)"
+                        fontSize={10}
+                        className="font-mono-num"
+                      >
+                        {val}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* 柱体 + 悬停热区 */}
+                {byDay.map((d, idx) => {
+                  const slotW = plotW / byDay.length;
+                  const barW = Math.max(2, Math.min(24, slotW * 0.68));
+                  const x = padL + idx * slotW + (slotW - barW) / 2;
+                  const h = yCeiling > 0 ? (d.count / yCeiling) * plotH : 0;
+                  const y = padT + plotH - h;
+                  const isHovered = hoveredDayIdx === idx;
+                  const showTick =
+                    idx === 0 || idx === byDay.length - 1 || idx % xTickStep === 0;
+
+                  return (
+                    <g
+                      key={d.day}
+                      onMouseEnter={() => setHoveredDayIdx(idx)}
+                      className="cursor-pointer"
+                    >
+                      <rect
+                        x={padL + idx * slotW}
+                        y={padT}
+                        width={slotW}
+                        height={plotH}
+                        fill={isHovered ? 'var(--xq-bg-elevated)' : 'transparent'}
+                        opacity={isHovered ? 0.55 : 0}
+                      />
+                      <rect
+                        x={x}
+                        y={d.count > 0 ? Math.min(y, padT + plotH - 2) : padT + plotH}
+                        width={barW}
+                        height={d.count > 0 ? Math.max(2, h) : 0}
+                        rx={Math.min(3, barW / 2)}
+                        fill={isHovered ? 'var(--xq-accent)' : 'var(--xq-accent-bg)'}
+                        opacity={isHovered ? 1 : 0.85}
+                      />
+                      {showTick && (
+                        <text
+                          x={padL + idx * slotW + slotW / 2}
+                          y={chartH - 6}
+                          textAnchor="middle"
+                          fill={isHovered ? 'var(--xq-text-primary)' : 'var(--xq-text-muted)'}
+                          fontSize={10}
+                          className="font-mono-num"
+                        >
+                          {shortDayLabel(d.day)}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 双列分布：平台分布 + 来源/通道分布 */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <section
           aria-label="下载平台分布"
           className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden"
         >
           <div className="flex items-center justify-between border-b border-[var(--xq-border)] px-4 py-3">
             <h2 className="text-[13px] font-semibold">平台分布</h2>
-            <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
-              合计 {total} 次
+            <span
+              title="优先按安装包扩展名（.dmg/.exe/.AppImage 等）识别，无已知扩展名时回退 User-Agent。"
+              className="text-[11px] text-[var(--xq-text-muted)] cursor-help"
+            >
+              按扩展名优先识别
             </span>
           </div>
           <div className="divide-y divide-[var(--xq-border)]">
             {PLATFORM_ROWS.map((row) => {
               const count = platformCount.get(row.id) ?? 0;
-              const pct = percentOf(count, total);
+              const pct = percentStr(count, total);
               return (
                 <div key={row.id} className="px-4 py-3">
                   <div className="flex items-center justify-between gap-3 text-[12px]">
                     <span className="font-medium">{row.label}</span>
-                    <span className="font-mono-num text-[var(--xq-text-muted)]">
-                      {count} 次 · {pct}%
+                    <span className="font-mono-num text-[var(--xq-text-secondary)]">
+                      {count.toLocaleString()} 次 · {pct}%
                     </span>
                   </div>
-                  <div className="mt-2 h-2 overflow-hidden rounded-sm bg-[var(--xq-bg-elevated)]">
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--xq-bg-elevated)]">
                     <div
-                      className="h-full rounded-sm bg-[var(--xq-jade)] transition-[width] duration-300"
+                      className={`h-full rounded-full ${row.barClass} transition-[width] duration-300`}
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -235,67 +543,176 @@ export function DownloadStatsView({ api, refreshSignal }: DownloadStatsViewProps
               );
             })}
           </div>
-          <p className="border-t border-[var(--xq-border)] px-4 py-3 text-[12px] leading-relaxed text-[var(--xq-text-muted)]">
-            平台由 User-Agent 推断；桌面端自定义 UA 无系统信息时按安装包扩展名兜底。
-          </p>
+        </section>
+
+        <section
+          aria-label="下载来源与通道分布"
+          className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden"
+        >
+          <div className="flex items-center justify-between border-b border-[var(--xq-border)] px-4 py-3">
+            <div className="flex items-center gap-1.5">
+              <Globe className="h-3.5 w-3.5 text-[var(--xq-text-muted)]" aria-hidden="true" />
+              <h2 className="text-[13px] font-semibold">来源与通道分布</h2>
+            </div>
+            <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+              合计 {total.toLocaleString()} 次
+            </span>
+          </div>
+          <div className="divide-y divide-[var(--xq-border)]">
+            {SOURCE_ROWS.map((row) => {
+              const count = sourceCount.get(row.id) ?? 0;
+              const pct = percentStr(count, total);
+              return (
+                <div key={row.id} className="px-4 py-3">
+                  <div className="flex items-center justify-between gap-3 text-[12px]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-medium whitespace-nowrap">{row.label}</span>
+                      <span className="text-[11px] text-[var(--xq-text-muted)] truncate">
+                        {row.hint}
+                      </span>
+                    </div>
+                    <span className="font-mono-num text-[var(--xq-text-secondary)] whitespace-nowrap">
+                      {count.toLocaleString()} 次 · {pct}%
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--xq-bg-elevated)]">
+                    <div
+                      className={`h-full rounded-full ${row.barClass} transition-[width] duration-300`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </section>
       </div>
 
-      {/* 按文件聚合 */}
+      {/* 按版本分组的可折叠文件明细 */}
       <section
-        aria-label="按文件聚合下载次数"
+        aria-label="按版本与文件聚合下载次数"
         className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden"
       >
-        <div className="flex items-center justify-between border-b border-[var(--xq-border)] px-4 py-3">
-          <h2 className="text-[13px] font-semibold">按文件聚合</h2>
-          <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
-            Top {stats?.byFile.length ?? 0}
-          </span>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-[var(--xq-border)] px-4 py-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[13px] font-semibold">版本与文件明细</h2>
+            <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+              {versionGroups.length} 组 · {filteredFiles.length} 个文件
+            </span>
+          </div>
+
+          <div className="relative w-full sm:w-[240px]">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--xq-text-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={fileQuery}
+              onChange={(e) => setFileQuery(e.target.value)}
+              placeholder="筛选版本号或文件名…"
+              className="w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-8 pr-3 py-1.5 text-[12px] text-[var(--xq-text-primary)] outline-none focus:border-[var(--xq-accent)]"
+            />
+          </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-[13px]">
-            <thead>
-              <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/50 text-[12px] text-[var(--xq-text-muted)] whitespace-nowrap">
-                <th className="py-2.5 px-4 text-left font-medium">文件名</th>
-                <th className="py-2.5 px-3 text-left font-medium">完整 object key</th>
-                <th className="py-2.5 px-3 text-right font-medium">次数</th>
-                <th className="py-2.5 px-4 text-right font-medium">最近下载</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--xq-border)]">
-              {busy ? (
-                <tr>
-                  <td colSpan={4} className="py-10 text-center text-[var(--xq-text-muted)]">
-                    加载下载统计中...
-                  </td>
-                </tr>
-              ) : (stats?.byFile.length ?? 0) === 0 ? (
-                <tr>
-                  <td colSpan={4} className="py-12 text-center text-[var(--xq-text-muted)]">
-                    窗口内暂无下载记录
-                  </td>
-                </tr>
-              ) : (
-                stats?.byFile.map((item) => (
-                  <tr key={item.fileKey} className="hover:bg-[var(--xq-bg-elevated)]/40">
-                    <td className="py-2.5 px-4 font-medium whitespace-nowrap">
-                      {fileNameOf(item.fileKey)}
-                    </td>
-                    <td className="font-mono-num py-2.5 px-3 text-[12px] text-[var(--xq-text-muted)] max-w-[420px] truncate">
-                      {item.fileKey}
-                    </td>
-                    <td className="font-mono-num py-2.5 px-3 text-right font-semibold text-[var(--xq-accent)]">
-                      {item.count}
-                    </td>
-                    <td className="font-mono-num py-2.5 px-4 text-right text-[12px] text-[var(--xq-text-muted)] whitespace-nowrap">
-                      {formatDateTime(item.lastAt)}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+
+        {busy ? (
+          <div className="py-10 text-center text-[13px] text-[var(--xq-text-muted)]">
+            加载下载明细中...
+          </div>
+        ) : versionGroups.length === 0 ? (
+          <div className="py-12 text-center text-[13px] text-[var(--xq-text-muted)]">
+            {fileQuery.trim() ? '没有匹配的文件记录' : '窗口内暂无下载记录'}
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--xq-border)]">
+            {versionGroups.map((group) => {
+              const isOpen = Boolean(fileQuery.trim()) || Boolean(expandedVersions[group.version]);
+              const share = percentStr(group.count, total);
+              return (
+                <div key={group.version}>
+                  <button
+                    type="button"
+                    onClick={() => toggleVersion(group.version)}
+                    aria-expanded={isOpen}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[var(--xq-bg-elevated)]/40 transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isOpen ? (
+                        <ChevronDown className="h-4 w-4 shrink-0 text-[var(--xq-text-muted)]" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4 shrink-0 text-[var(--xq-text-muted)]" />
+                      )}
+                      <span className="font-mono-num rounded-md bg-[var(--xq-accent-soft)] px-2 py-0.5 text-[12px] font-semibold text-[var(--xq-accent)]">
+                        {group.version}
+                      </span>
+                      <span className="text-[12px] text-[var(--xq-text-muted)]">
+                        {group.files.length} 个文件
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-4 shrink-0">
+                      <span className="font-mono-num text-[12px] font-semibold text-[var(--xq-text-primary)]">
+                        {group.count.toLocaleString()} 次
+                        <span className="ml-1.5 font-normal text-[var(--xq-text-muted)]">
+                          ({share}%)
+                        </span>
+                      </span>
+                      <span className="hidden sm:inline font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                        {formatDateTime(group.lastAt)}
+                      </span>
+                    </div>
+                  </button>
+
+                  {isOpen && (
+                    <div className="overflow-x-auto border-t border-[var(--xq-border)]/70 bg-[var(--xq-bg-canvas)]/35">
+                      <table className="w-full border-collapse text-[12px]">
+                        <thead>
+                          <tr className="border-b border-[var(--xq-border)]/70 text-[11px] text-[var(--xq-text-muted)] whitespace-nowrap">
+                            <th className="py-2 pl-10 pr-3 text-left font-medium">文件名</th>
+                            <th className="py-2 px-3 text-left font-medium hidden md:table-cell">
+                              Object Key
+                            </th>
+                            <th className="py-2 px-3 text-right font-medium">占比</th>
+                            <th className="py-2 px-3 text-right font-medium">次数</th>
+                            <th className="py-2 pl-3 pr-4 text-right font-medium">最近下载</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--xq-border)]/50">
+                          {group.files.map((item) => (
+                            <tr
+                              key={item.fileKey}
+                              className="hover:bg-[var(--xq-bg-elevated)]/40"
+                            >
+                              <td className="py-2 pl-10 pr-3 font-medium text-[var(--xq-text-primary)] whitespace-nowrap">
+                                {fileNameOf(item.fileKey)}
+                              </td>
+                              <td
+                                title={item.fileKey}
+                                className="font-mono-num py-2 px-3 text-[11px] text-[var(--xq-text-muted)] max-w-[360px] truncate hidden md:table-cell"
+                              >
+                                {item.fileKey}
+                              </td>
+                              <td className="font-mono-num py-2 px-3 text-right text-[var(--xq-text-muted)] whitespace-nowrap">
+                                {percentStr(item.count, total)}%
+                              </td>
+                              <td className="font-mono-num py-2 px-3 text-right font-semibold text-[var(--xq-accent)] whitespace-nowrap">
+                                {item.count.toLocaleString()}
+                              </td>
+                              <td className="font-mono-num py-2 pl-3 pr-4 text-right text-[11px] text-[var(--xq-text-muted)] whitespace-nowrap">
+                                {formatDateTime(item.lastAt)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );
