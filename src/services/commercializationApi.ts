@@ -24,6 +24,77 @@ export interface UpdatePlanInput {
   features?: AdminPlanFeatures;
 }
 
+interface RawPlanFeatures {
+  max_synced_games?: number;
+  maxSyncedGames?: number;
+  max_devices?: number;
+  maxDevices?: number;
+  sync_review?: boolean;
+  syncReview?: boolean;
+  cloud_book_channel?: string;
+  cloudBookChannel?: string;
+  vision_daily?: number;
+  visionDaily?: number;
+  snapshot_days?: number;
+  snapshotDays?: number;
+  link_auto_play?: boolean;
+  linkAutoPlay?: boolean;
+  ai_coach?: boolean;
+  aiCoach?: boolean;
+  ai_coach_daily?: number;
+  aiCoachDaily?: number;
+  live_broadcast?: boolean;
+  liveBroadcast?: boolean;
+}
+
+interface RawPlanDto {
+  code: string;
+  name: string;
+  active: boolean;
+  features?: RawPlanFeatures | null;
+}
+
+function normalizePlanFeatures(raw?: RawPlanFeatures | null): AdminPlanFeatures {
+  const f = raw ?? {};
+  return {
+    maxSyncedGames: f.max_synced_games ?? f.maxSyncedGames ?? 0,
+    maxDevices: f.max_devices ?? f.maxDevices ?? 0,
+    syncReview: f.sync_review ?? f.syncReview ?? false,
+    cloudBookChannel: f.cloud_book_channel ?? f.cloudBookChannel ?? 'base',
+    visionDaily: f.vision_daily ?? f.visionDaily ?? 0,
+    snapshotDays: f.snapshot_days ?? f.snapshotDays ?? 0,
+    linkAutoPlay: f.link_auto_play ?? f.linkAutoPlay ?? false,
+    aiCoach: f.ai_coach ?? f.aiCoach ?? false,
+    aiCoachDaily: f.ai_coach_daily ?? f.aiCoachDaily ?? 0,
+    liveBroadcast: f.live_broadcast ?? f.liveBroadcast ?? false,
+  };
+}
+
+function serializePlanFeatures(f: AdminPlanFeatures) {
+  const aiCoachDaily = Number(f.aiCoachDaily) || 0;
+  return {
+    max_synced_games: Number(f.maxSyncedGames) || 0,
+    max_devices: Number(f.maxDevices) || 0,
+    sync_review: Boolean(f.syncReview),
+    cloud_book_channel: f.cloudBookChannel || 'base',
+    vision_daily: Number(f.visionDaily) || 0,
+    snapshot_days: Number(f.snapshotDays) || 0,
+    link_auto_play: Boolean(f.linkAutoPlay),
+    ai_coach: aiCoachDaily > 0,
+    ai_coach_daily: aiCoachDaily,
+    live_broadcast: Boolean(f.liveBroadcast),
+  };
+}
+
+function normalizePlan(raw: RawPlanDto): AdminPlanDto {
+  return {
+    code: raw.code,
+    name: raw.name,
+    active: Boolean(raw.active),
+    features: normalizePlanFeatures(raw.features),
+  };
+}
+
 export interface AdminBillingCouponDto {
   id: string;
   code: string;
@@ -132,15 +203,21 @@ async function requestJson<T>(
 export function createCommercializationApi(opts: CommercializationClientOptions = {}) {
   return {
     async listPlans(): Promise<AdminPlanDto[]> {
-      const data = await requestJson<{ plans: AdminPlanDto[] }>('/v1/admin/plans', { method: 'GET' }, opts);
-      return data.plans ?? [];
+      const data = await requestJson<{ plans: RawPlanDto[] }>('/v1/admin/plans', { method: 'GET' }, opts);
+      return (data.plans ?? []).map(normalizePlan);
     },
     async updatePlan(code: string, input: UpdatePlanInput): Promise<AdminPlanDto> {
-      return requestJson<AdminPlanDto>(
+      const payload = {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.active !== undefined ? { active: input.active } : {}),
+        ...(input.features ? { features: serializePlanFeatures(input.features) } : {}),
+      };
+      const data = await requestJson<{ plan?: RawPlanDto } & RawPlanDto>(
         `/v1/admin/plans/${encodeURIComponent(code)}`,
-        { method: 'PUT', body: JSON.stringify(input) },
+        { method: 'PUT', body: JSON.stringify(payload) },
         opts,
       );
+      return normalizePlan(data.plan ?? data);
     },
     async listCoupons(): Promise<AdminBillingCouponDto[]> {
       const data = await requestJson<{ coupons: AdminBillingCouponDto[] }>(
@@ -151,11 +228,12 @@ export function createCommercializationApi(opts: CommercializationClientOptions 
       return data.coupons ?? [];
     },
     async createCoupon(input: CreateCouponInput): Promise<AdminBillingCouponDto> {
-      return requestJson<AdminBillingCouponDto>(
+      const data = await requestJson<{ coupon?: AdminBillingCouponDto } & AdminBillingCouponDto>(
         '/v1/admin/billing/coupons',
         { method: 'POST', body: JSON.stringify(input) },
         opts,
       );
+      return data.coupon ?? data;
     },
     async listAffiliates(): Promise<AdminAffiliatePartnerDto[]> {
       const data = await requestJson<{ affiliates: AdminAffiliatePartnerDto[] }>(
