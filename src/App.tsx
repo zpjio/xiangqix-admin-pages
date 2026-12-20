@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminShell } from './components/AdminShell';
 import { AuditLogsView } from './components/AuditLogsView';
 import { BillingOrdersView } from './components/BillingOrdersView';
+import { CommercializationConfigPanel } from './components/CommercializationConfigPanel';
 import { ContentPublishingView } from './components/ContentPublishingView';
 import { DownloadStatsView } from './components/DownloadStatsView';
 import { LoginGate } from './components/LoginGate';
@@ -261,6 +262,14 @@ export default function App() {
             api={api}
             refreshSignal={refreshSignal}
             onInspectUser={handleInspectUserFromAnywhere}
+            onNotify={pushToast}
+          />
+        )}
+
+        {activeTab === 'commercialization' && (
+          <CommercializationConfigPanel
+            apiBase=""
+            token={getStoredSessionToken()}
             onNotify={pushToast}
           />
         )}

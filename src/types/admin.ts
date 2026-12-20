@@ -1,5 +1,5 @@
 export type ThemeMode = 'dark' | 'light';
-export type AdminTab = 'overview' | 'users' | 'orders' | 'messages' | 'codes' | 'sync' | 'content' | 'downloads' | 'audit';
+export type AdminTab = 'overview' | 'users' | 'orders' | 'commercialization' | 'messages' | 'codes' | 'sync' | 'content' | 'downloads' | 'audit';
 
 export type DownloadPlatform = 'macos' | 'windows' | 'linux' | 'other';
 export type DownloadSource = 'website' | 'desktop' | 'cdn' | 'other';
