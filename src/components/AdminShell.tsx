@@ -54,6 +54,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'users', label: '注册用户与会员', shortLabel: '用户', icon: Users },
       { id: 'orders', label: '订单与定价', shortLabel: '订单', icon: Receipt },
+      { id: 'commercialization', label: '档位与推广配置', shortLabel: '配置', icon: SlidersHorizontal },
       { id: 'codes', label: '兑换码批次', shortLabel: '兑换码', icon: KeyRound },
     ],
   },
