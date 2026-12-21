@@ -190,6 +190,14 @@ export interface OverviewResponse {
     weapp: number;
     h5: number;
   };
+  onlineUsers15m?: number;
+  onlineSessions15m?: number;
+  onlineBreakdown15m?: {
+    desktop: number;
+    weapp: number;
+    h5: number;
+  };
+  activeUsers24h?: number;
   totalSyncedGames: number;
   totalSyncedRecords: number;
   totalSyncStorageBytes: number;
