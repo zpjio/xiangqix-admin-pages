@@ -8,6 +8,8 @@ import type {
   AdminMessageCampaign,
   AdminUserSummary,
   AuditLogEntry,
+  BatchImportTrainingPuzzlesResponse,
+  BatchPreviewTrainingPuzzlesResponse,
   ContentPack,
   ContentPackGame,
   CreateBillingSkuPayload,
@@ -33,7 +35,9 @@ import type {
   SyncRecordSummary,
   UpdateBillingSkuPayload,
   UpdateDownloadChannelPayload,
+  TrainingPuzzleItem,
   UpsertDailyPuzzlePayload,
+  UpsertTrainingPuzzleInput,
   UserDetailResponse,
   UserStatus,
 } from '../types/admin';
@@ -91,6 +95,17 @@ export interface AdminApiClient {
   upsertDailyPuzzle(payload: UpsertDailyPuzzlePayload): Promise<{ puzzle: DailyPuzzleOverride }>;
   deleteDailyPuzzle(id: string): Promise<void>;
   previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution>;
+  getTrainingPuzzles(kind?: string): Promise<{ version: number; items: TrainingPuzzleItem[] }>;
+  previewTrainingPuzzles(
+    items: UpsertTrainingPuzzleInput[],
+  ): Promise<BatchPreviewTrainingPuzzlesResponse>;
+  importTrainingPuzzles(
+    items: UpsertTrainingPuzzleInput[],
+  ): Promise<BatchImportTrainingPuzzlesResponse>;
+  upsertTrainingPuzzle(
+    item: UpsertTrainingPuzzleInput,
+  ): Promise<{ item: TrainingPuzzleItem }>;
+  deleteTrainingPuzzle(itemKey: string): Promise<void>;
   getAuditLogs(limit?: number): Promise<{ logs: AuditLogEntry[] }>;
   getDownloadStats(days?: number, category?: DownloadCategory): Promise<DownloadStats>;
   getBillingOrders(params?: { status?: string; limit?: number }): Promise<{ orders: AdminBillingOrder[] }>;
@@ -408,6 +423,46 @@ export class LiveAdminApiClient implements AdminApiClient {
 
   async deleteDailyPuzzle(id: string) {
     await this.request(`/v1/admin/content/daily-puzzles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getTrainingPuzzles(kind?: string) {
+    const qs = kind ? `?kind=${encodeURIComponent(kind)}` : '';
+    return this.request<{ version: number; items: TrainingPuzzleItem[] }>(
+      `/v1/admin/content/training-puzzles${qs}`,
+    );
+  }
+
+  previewTrainingPuzzles(items: UpsertTrainingPuzzleInput[]) {
+    return this.request<BatchPreviewTrainingPuzzlesResponse>(
+      '/v1/admin/content/training-puzzles/preview',
+      {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      },
+    );
+  }
+
+  importTrainingPuzzles(items: UpsertTrainingPuzzleInput[]) {
+    return this.request<BatchImportTrainingPuzzlesResponse>(
+      '/v1/admin/content/training-puzzles/import',
+      {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      },
+    );
+  }
+
+  upsertTrainingPuzzle(item: UpsertTrainingPuzzleInput) {
+    return this.request<{ item: TrainingPuzzleItem }>('/v1/admin/content/training-puzzles', {
+      method: 'PUT',
+      body: JSON.stringify(item),
+    });
+  }
+
+  async deleteTrainingPuzzle(itemKey: string) {
+    await this.request(`/v1/admin/content/training-puzzles/${encodeURIComponent(itemKey)}`, {
       method: 'DELETE',
     });
   }
