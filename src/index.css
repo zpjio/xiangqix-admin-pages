@@ -77,6 +77,11 @@
     cursor: pointer;
   }
 
+  select option {
+    background-color: var(--xq-bg-surface);
+    color: var(--xq-text-primary);
+  }
+
   :focus-visible {
     outline: 2px solid var(--xq-accent);
     outline-offset: 2px;
