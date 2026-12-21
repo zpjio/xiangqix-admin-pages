@@ -4,6 +4,7 @@ import {
   BellRing,
   BookOpen,
   Cloud,
+  Cpu,
   Download,
   KeyRound,
   LogOut,
@@ -69,6 +70,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: '数据与安全',
     items: [
+      { id: 'ai', label: 'AI 网关与用量', shortLabel: 'AI 网关', icon: Cpu },
       { id: 'sync', label: '云端同步数据', shortLabel: '云数据', icon: Cloud },
       { id: 'audit', label: '安全审计日志', shortLabel: '审计', icon: ShieldAlert },
     ],
