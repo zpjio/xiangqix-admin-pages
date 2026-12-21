@@ -196,7 +196,7 @@ export function OverviewView({
               </span>
             </div>
             <div className="mt-2 text-[12px] text-[var(--xq-text-secondary)] truncate">
-              象棋X 会员 · 20,000 局云额度
+              象棋X 会员 · 5,000 局云额度
             </div>
           </button>
 
