@@ -1,3 +1,5 @@
+import { setStoredSessionToken } from './adminApi';
+
 export interface AiProviderDto {
   id: string;
   name: string;
@@ -123,7 +125,8 @@ async function adminRequest<T>(
   path: string,
   token: string,
   init: RequestInit = {},
-  apiBase = ''
+  apiBase = '',
+  onUnauthorized?: (msg: string) => void
 ): Promise<T> {
   const res = await fetch(`${apiBase}${path}`, {
     ...init,
@@ -143,6 +146,16 @@ async function adminRequest<T>(
   } catch {
     data = { message: text };
   }
+  if (res.status === 401) {
+    setStoredSessionToken('');
+    const errObj = (data && typeof data === 'object' ? data : {}) as {
+      detail?: string;
+      message?: string;
+    };
+    const msg = errObj.detail || errObj.message || '会话已过期，请重新登录';
+    onUnauthorized?.(msg);
+    throw new Error(msg);
+  }
   if (!res.ok) {
     const errObj = (data && typeof data === 'object' ? data : {}) as {
       detail?: string;
@@ -154,43 +167,63 @@ async function adminRequest<T>(
   return data as T;
 }
 
-export function fetchAiConfig(token: string, apiBase = ''): Promise<AiConfigResponse> {
-  return adminRequest<AiConfigResponse>('/v1/admin/ai/config', token, { method: 'GET' }, apiBase);
+export function fetchAiConfig(
+  token: string,
+  apiBase = '',
+  onUnauthorized?: (msg: string) => void
+): Promise<AiConfigResponse> {
+  return adminRequest<AiConfigResponse>(
+    '/v1/admin/ai/config',
+    token,
+    { method: 'GET' },
+    apiBase,
+    onUnauthorized
+  );
 }
 
 export function upsertAiProvider(
   token: string,
   id: string,
   payload: UpsertAiProviderRequest,
-  apiBase = ''
+  apiBase = '',
+  onUnauthorized?: (msg: string) => void
 ): Promise<AiProviderDto> {
   return adminRequest<AiProviderDto>(
     `/v1/admin/ai/providers/${encodeURIComponent(id)}`,
     token,
     { method: 'PUT', body: JSON.stringify(payload) },
-    apiBase
+    apiBase,
+    onUnauthorized
   );
 }
 
-export function deleteAiProvider(token: string, id: string, apiBase = ''): Promise<void> {
+export function deleteAiProvider(
+  token: string,
+  id: string,
+  apiBase = '',
+  onUnauthorized?: (msg: string) => void
+): Promise<void> {
   return adminRequest<void>(
     `/v1/admin/ai/providers/${encodeURIComponent(id)}`,
     token,
     { method: 'DELETE' },
-    apiBase
+    apiBase,
+    onUnauthorized
   );
 }
 
 export function testAiProvider(
   token: string,
   id: string,
-  apiBase = ''
+  apiBase = '',
+  onUnauthorized?: (msg: string) => void
 ): Promise<TestAiProviderResponse> {
   return adminRequest<TestAiProviderResponse>(
     `/v1/admin/ai/providers/${encodeURIComponent(id)}/test`,
     token,
     { method: 'POST' },
-    apiBase
+    apiBase,
+    onUnauthorized
   );
 }
 
@@ -198,21 +231,29 @@ export function updateAiRoute(
   token: string,
   taskKey: string,
   payload: UpdateAiRouteRequest,
-  apiBase = ''
+  apiBase = '',
+  onUnauthorized?: (msg: string) => void
 ): Promise<AiTaskRouteDto> {
   return adminRequest<AiTaskRouteDto>(
     `/v1/admin/ai/routes/${encodeURIComponent(taskKey)}`,
     token,
     { method: 'PUT', body: JSON.stringify(payload) },
-    apiBase
+    apiBase,
+    onUnauthorized
   );
 }
 
-export function fetchAiUsage(token: string, days = 7, apiBase = ''): Promise<AiUsageResponse> {
+export function fetchAiUsage(
+  token: string,
+  days = 7,
+  apiBase = '',
+  onUnauthorized?: (msg: string) => void
+): Promise<AiUsageResponse> {
   return adminRequest<AiUsageResponse>(
     `/v1/admin/ai/usage?days=${days}`,
     token,
     { method: 'GET' },
-    apiBase
+    apiBase,
+    onUnauthorized
   );
 }

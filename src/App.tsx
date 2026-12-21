@@ -281,6 +281,7 @@ export default function App() {
             token={getStoredSessionToken()}
             refreshSignal={refreshSignal}
             onNotify={pushToast}
+            onUnauthorized={handleUnauthorized}
           />
         )}
 

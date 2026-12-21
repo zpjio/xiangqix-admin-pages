@@ -19,6 +19,7 @@ export interface AiGatewayViewProps {
   apiBase?: string;
   refreshSignal?: number;
   onNotify?: (message: string, tone?: 'info' | 'success' | 'error') => void;
+  onUnauthorized?: (message: string) => void;
 }
 
 const PROVIDER_PRESETS = [
@@ -28,7 +29,7 @@ const PROVIDER_PRESETS = [
   { id: 'ark', name: '火山方舟 (豆包)', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
 ];
 
-export const AiGatewayView: React.FC<AiGatewayViewProps> = ({ token, apiBase = '', refreshSignal = 0, onNotify }) => {
+export const AiGatewayView: React.FC<AiGatewayViewProps> = ({ token, apiBase = '', refreshSignal = 0, onNotify, onUnauthorized }) => {
   const [config, setConfig] = useState<AiConfigResponse | null>(null);
   const [usage, setUsage] = useState<AiUsageResponse | null>(null);
   const [days, setDays] = useState<number>(7);
@@ -63,8 +64,8 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({ token, apiBase = '
     setLoading(true);
     try {
       const [cfg, usg] = await Promise.all([
-        fetchAiConfig(token, apiBase),
-        fetchAiUsage(token, days, apiBase),
+        fetchAiConfig(token, apiBase, onUnauthorized),
+        fetchAiUsage(token, days, apiBase, onUnauthorized),
       ]);
       setConfig(cfg);
       setUsage(usg);
@@ -78,7 +79,7 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({ token, apiBase = '
     } finally {
       setLoading(false);
     }
-  }, [token, apiBase, days, notify]);
+  }, [token, apiBase, days, notify, onUnauthorized]);
 
   useEffect(() => {
     void loadAll();
@@ -113,7 +114,8 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({ token, apiBase = '
           timeoutSec: Number(providerForm.timeoutSec) || 20,
           enabled: providerForm.enabled,
         },
-        apiBase
+        apiBase,
+        onUnauthorized
       );
       notify('ok', `供应商「${providerForm.name.trim()}」已保存`);
       setProviderForm({ id: '', name: '', baseUrl: '', apiKey: '', timeoutSec: 20, enabled: true });
@@ -128,7 +130,7 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({ token, apiBase = '
   const handleDeleteProvider = async (id: string) => {
     if (!window.confirm(`确认删除供应商「${id}」？关联路由将自动置空。`)) return;
     try {
-      await deleteAiProvider(token, id, apiBase);
+      await deleteAiProvider(token, id, apiBase, onUnauthorized);
       notify('ok', `已删除供应商「${id}」`);
       await loadAll();
     } catch (err) {
@@ -139,7 +141,7 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({ token, apiBase = '
   const handleTestProvider = async (id: string) => {
     setTestingId(id);
     try {
-      const res = await testAiProvider(token, id, apiBase);
+      const res = await testAiProvider(token, id, apiBase, onUnauthorized);
       notify(res.ok ? 'ok' : 'err', `${id}: ${res.message}（HTTP ${res.httpStatus} · ${res.latencyMs}ms）`);
     } catch (err) {
       notify('err', err instanceof Error ? err.message : '连通性测试失败');
@@ -169,7 +171,8 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({ token, apiBase = '
           localOnnxMinConfidence: Number(draft.localOnnxMinConfidence),
           enabled: draft.enabled,
         },
-        apiBase
+        apiBase,
+        onUnauthorized
       );
       notify('ok', `场景路由「${draft.displayName}」已热更新生效`);
       await loadAll();
