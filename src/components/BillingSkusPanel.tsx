@@ -236,7 +236,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
         <button
           type="button"
           onClick={() => setDraft(emptyCreateDraft())}
-          className="px-3 py-1.5 rounded-lg bg-[var(--xq-accent)] text-black text-xs font-semibold flex items-center gap-1.5 hover:brightness-110 transition-all cursor-pointer"
+          className="px-3.5 py-2 rounded-lg bg-[var(--xq-accent-bg)] text-[var(--xq-accent-fg)] text-xs font-semibold flex items-center gap-1.5 hover:brightness-110 transition-all cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>新建自定义套餐</span>
@@ -244,7 +244,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs text-rose-400">
+        <div className="p-3 rounded-xl border border-[var(--xq-crimson)]/35 bg-[var(--xq-crimson-soft)] text-xs text-[var(--xq-crimson)]">
           {error}
         </div>
       )}
@@ -255,12 +255,14 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
           <span>加载套餐配置中…</span>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {skus.map((sku) => (
             <div
               key={sku.code}
-              className={`rounded-xl border p-4 bg-[var(--xq-bg-surface)] space-y-3 transition-opacity ${
-                sku.active ? 'border-[var(--xq-border)]' : 'border-[var(--xq-border)] opacity-60'
+              className={`rounded-xl border p-4 bg-[var(--xq-bg-surface)] space-y-3 transition-colors ${
+                sku.active
+                  ? 'border-[var(--xq-border)] hover:border-[var(--xq-border-strong)]'
+                  : 'border-[var(--xq-border)] opacity-65'
               }`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -269,16 +271,16 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                     <span className="text-sm font-semibold text-[var(--xq-text-primary)]">
                       {sku.name}
                     </span>
-                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/5 text-[var(--xq-text-muted)]">
+                    <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-[var(--xq-bg-elevated)] text-[var(--xq-text-secondary)]">
                       {sku.code}
                     </span>
                     {sku.badge && (
-                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400">
+                      <span className="text-[11px] px-1.5 py-0.5 rounded border border-[var(--xq-amber)]/30 bg-[var(--xq-amber-soft)] text-[var(--xq-amber)] font-medium">
                         {sku.badge}
                       </span>
                     )}
                     {sku.recommended && (
-                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 flex items-center gap-0.5">
+                      <span className="text-[11px] px-1.5 py-0.5 rounded border border-[var(--xq-jade)]/30 bg-[var(--xq-jade-soft)] text-[var(--xq-jade)] font-medium flex items-center gap-0.5">
                         <Sparkles className="h-3 w-3" /> 主推
                       </span>
                     )}
@@ -289,20 +291,20 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                 <button
                   type="button"
                   onClick={() => setDraft(draftFromSku(sku))}
-                  className="px-2.5 py-1 rounded-lg border border-[var(--xq-border)] text-xs text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] flex items-center gap-1 cursor-pointer shrink-0"
+                  className="px-2.5 py-1 rounded-lg border border-[var(--xq-border)] text-xs text-[var(--xq-text-secondary)] hover:text-[var(--xq-accent)] hover:border-[var(--xq-accent)] hover:bg-[var(--xq-accent-soft)] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                 >
                   <Edit3 className="h-3 w-3" />
                   <span>调价</span>
                 </button>
               </div>
 
-              <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[var(--xq-border)]">
+              <div className="flex items-baseline justify-between gap-2 pt-2.5 border-t border-[var(--xq-border)]">
                 <div className="flex items-baseline gap-2">
-                  <span className="text-xl font-bold font-mono text-[var(--xq-accent)]">
+                  <span className="text-xl font-bold font-mono-num text-[var(--xq-accent)]">
                     ¥{centsToYuanInput(sku.priceCents)}
                   </span>
                   {sku.originalPriceCents && sku.originalPriceCents > sku.priceCents && (
-                    <span className="text-xs line-through font-mono text-[var(--xq-text-muted)]">
+                    <span className="text-xs line-through font-mono-num text-[var(--xq-text-muted)]">
                       ¥{centsToYuanInput(sku.originalPriceCents)}
                     </span>
                   )}
@@ -313,7 +315,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
 
                 <div className="flex items-center gap-2 text-[11px]">
                   {sku.includesLinkAutoPlay && (
-                    <span className="inline-flex items-center gap-1 text-amber-400">
+                    <span className="inline-flex items-center gap-1 font-medium text-[var(--xq-amber)]">
                       <Crown className="h-3 w-3" /> 含自动下棋
                     </span>
                   )}
@@ -321,10 +323,10 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                     type="button"
                     disabled={togglingCode === sku.code}
                     onClick={() => void handleQuickToggle(sku, { active: !sku.active })}
-                    className={`px-2 py-0.5 rounded-full border cursor-pointer ${
+                    className={`px-2.5 py-0.5 rounded-full border font-medium transition-colors cursor-pointer ${
                       sku.active
-                        ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400'
-                        : 'border-zinc-500/30 bg-zinc-500/15 text-zinc-400'
+                        ? 'border-[var(--xq-jade)]/35 bg-[var(--xq-jade-soft)] text-[var(--xq-jade)]'
+                        : 'border-[var(--xq-border)] bg-[var(--xq-bg-subtle)] text-[var(--xq-text-muted)]'
                     }`}
                   >
                     {sku.active ? '已上架' : '已下架'}
@@ -338,13 +340,13 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
 
       {draft && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
           onClick={() => !saving && setDraft(null)}
         >
           <form
             onSubmit={handleSaveDraft}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-lg rounded-2xl border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] p-5 space-y-4 max-h-[90vh] overflow-y-auto shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-3">
               <h3 className="text-sm font-semibold text-[var(--xq-text-primary)]">
@@ -353,7 +355,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
               <button
                 type="button"
                 onClick={() => !saving && setDraft(null)}
-                className="p-1 rounded-lg text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+                className="p-1 rounded-lg text-[var(--xq-text-muted)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -361,7 +363,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <label className="space-y-1">
-                <span className="text-[var(--xq-text-muted)]">套餐编码 (SKU Code)</span>
+                <span className="text-[var(--xq-text-secondary)]">套餐编码 (SKU Code)</span>
                 <input
                   type="text"
                   required
@@ -369,12 +371,12 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                   value={draft.code}
                   onChange={(e) => setDraft({ ...draft, code: e.target.value })}
                   placeholder="如 pro_promo_7d"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono disabled:opacity-60"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono-num disabled:opacity-60"
                 />
               </label>
 
               <label className="space-y-1">
-                <span className="text-[var(--xq-text-muted)]">展示名称</span>
+                <span className="text-[var(--xq-text-secondary)]">展示名称</span>
                 <input
                   type="text"
                   required
@@ -386,7 +388,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
               </label>
 
               <label className="space-y-1">
-                <span className="text-[var(--xq-text-muted)]">现价（元，支持 ¥0.01）</span>
+                <span className="text-[var(--xq-text-secondary)]">现价（元，支持 ¥0.01）</span>
                 <input
                   type="number"
                   step="0.01"
@@ -394,12 +396,12 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                   required
                   value={draft.priceYuanStr}
                   onChange={(e) => setDraft({ ...draft, priceYuanStr: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono-num"
                 />
               </label>
 
               <label className="space-y-1">
-                <span className="text-[var(--xq-text-muted)]">划线原价（元，可选）</span>
+                <span className="text-[var(--xq-text-secondary)]">划线原价（元，可选）</span>
                 <input
                   type="number"
                   step="0.01"
@@ -407,7 +409,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                   value={draft.originalYuanStr}
                   onChange={(e) => setDraft({ ...draft, originalYuanStr: e.target.value })}
                   placeholder="留空不显示划线价"
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono-num"
                 />
               </label>
             </div>
@@ -424,7 +426,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                   key={btn.label}
                   type="button"
                   onClick={() => applyDiscount(btn.ratio)}
-                  className="px-2 py-1 rounded border border-[var(--xq-border)] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+                  className="px-2.5 py-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] transition-colors cursor-pointer"
                 >
                   {btn.label}
                 </button>
@@ -433,7 +435,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <label className="space-y-1">
-                <span className="text-[var(--xq-text-muted)]">角标文案（可选）</span>
+                <span className="text-[var(--xq-text-secondary)]">角标文案（可选）</span>
                 <input
                   type="text"
                   value={draft.badge}
@@ -444,7 +446,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
               </label>
 
               <label className="space-y-1">
-                <span className="text-[var(--xq-text-muted)]">关联权益档位</span>
+                <span className="text-[var(--xq-text-secondary)]">关联权益档位</span>
                 <select
                   value={draft.planCode}
                   onChange={(e) =>
@@ -461,11 +463,12 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
               </label>
 
               <div className="space-y-1">
-                <div className="flex items-center justify-between text-[var(--xq-text-muted)]">
+                <div className="flex items-center justify-between text-[var(--xq-text-secondary)]">
                   <span>有效天数</span>
                   <label className="inline-flex items-center gap-1 cursor-pointer">
                     <input
                       type="checkbox"
+                      className="accent-[var(--xq-accent-bg)]"
                       checked={draft.isLifetime}
                       onChange={(e) => setDraft({ ...draft, isLifetime: e.target.checked })}
                     />
@@ -480,23 +483,23 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                   value={draft.isLifetime ? '' : draft.durationDaysStr}
                   onChange={(e) => setDraft({ ...draft, durationDaysStr: e.target.value })}
                   placeholder={draft.isLifetime ? '永久有效' : '如 366'}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono disabled:opacity-50"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono-num disabled:opacity-50"
                 />
               </div>
 
               <label className="space-y-1">
-                <span className="text-[var(--xq-text-muted)]">排序权重（越小越靠前）</span>
+                <span className="text-[var(--xq-text-secondary)]">排序权重（越小越靠前）</span>
                 <input
                   type="number"
                   value={draft.sortOrderStr}
                   onChange={(e) => setDraft({ ...draft, sortOrderStr: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono"
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] font-mono-num"
                 />
               </label>
             </div>
 
             <label className="block space-y-1 text-xs">
-              <span className="text-[var(--xq-text-muted)]">套餐说明文案</span>
+              <span className="text-[var(--xq-text-secondary)]">套餐说明文案</span>
               <input
                 type="text"
                 value={draft.description}
@@ -506,10 +509,11 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
               />
             </label>
 
-            <div className="flex items-center gap-5 text-xs">
+            <div className="flex items-center gap-5 text-xs text-[var(--xq-text-primary)]">
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
+                  className="accent-[var(--xq-accent-bg)]"
                   checked={draft.recommended}
                   onChange={(e) => setDraft({ ...draft, recommended: e.target.checked })}
                 />
@@ -518,6 +522,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
+                  className="accent-[var(--xq-accent-bg)]"
                   checked={draft.active}
                   onChange={(e) => setDraft({ ...draft, active: e.target.checked })}
                 />
@@ -530,14 +535,14 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                 type="button"
                 disabled={saving}
                 onClick={() => setDraft(null)}
-                className="px-4 py-2 rounded-lg border border-[var(--xq-border)] text-xs text-[var(--xq-text-secondary)] cursor-pointer"
+                className="px-4 py-2 rounded-lg border border-[var(--xq-border)] text-xs text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] cursor-pointer"
               >
                 取消
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 rounded-lg bg-[var(--xq-accent)] text-black text-xs font-semibold cursor-pointer disabled:opacity-60"
+                className="px-4 py-2 rounded-lg bg-[var(--xq-accent-bg)] text-[var(--xq-accent-fg)] text-xs font-semibold hover:brightness-110 transition-all cursor-pointer disabled:opacity-60"
               >
                 {saving ? '保存中…' : '保存并立即生效'}
               </button>
