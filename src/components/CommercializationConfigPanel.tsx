@@ -1,5 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BellRing,
+  Check,
+  Edit3,
+  Handshake,
+  Layers,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  TicketPercent,
+  X,
+} from 'lucide-react';
+import {
   createCommercializationApi,
   type AdminAffiliateCommissionDto,
   type AdminAffiliatePartnerDto,
@@ -16,8 +28,45 @@ export interface CommercializationConfigPanelProps {
 
 type SubTab = 'plans' | 'coupons' | 'affiliates' | 'reminders';
 
+const INPUT_CLS =
+  'w-full rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-xs text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none transition-colors';
+
+const PRIMARY_BTN_CLS =
+  'inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-4 py-2 text-xs font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 transition-all disabled:opacity-50 cursor-pointer';
+
+const SECONDARY_BTN_CLS =
+  'inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-border-strong)] hover:text-[var(--xq-text-primary)] transition-colors disabled:opacity-50 cursor-pointer';
+
 function centsToYuan(cents: number): string {
   return `¥${(cents / 100).toFixed(2)}`;
+}
+
+function commissionStatusBadge(status: string): { label: string; cls: string } {
+  switch (status) {
+    case 'settled':
+    case 'paid':
+      return {
+        label: '已结算',
+        cls: 'border-[var(--xq-jade)]/35 bg-[var(--xq-jade-soft)] text-[var(--xq-jade)]',
+      };
+    case 'pending':
+      return {
+        label: '待结算',
+        cls: 'border-[var(--xq-amber)]/35 bg-[var(--xq-amber-soft)] text-[var(--xq-amber)]',
+      };
+    case 'void':
+    case 'refunded':
+    case 'cancelled':
+      return {
+        label: '已作废',
+        cls: 'border-[var(--xq-crimson)]/35 bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)]',
+      };
+    default:
+      return {
+        label: status,
+        cls: 'border-[var(--xq-border)] bg-[var(--xq-bg-subtle)] text-[var(--xq-text-muted)]',
+      };
+  }
 }
 
 export const CommercializationConfigPanel: React.FC<CommercializationConfigPanelProps> = ({
@@ -193,93 +242,190 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
     }
   };
 
+  const affiliateTotals = useMemo(() => {
+    return affiliates.reduce(
+      (acc, a) => ({
+        orders: acc.orders + (a.totalOrders || 0),
+        pendingCents: acc.pendingCents + (a.pendingCommissionCents || 0),
+        settledCents: acc.settledCents + (a.settledCommissionCents || 0),
+      }),
+      { orders: 0, pendingCents: 0, settledCents: 0 },
+    );
+  }, [affiliates]);
+
+  const subTabs: { key: SubTab; label: string; icon: typeof Layers }[] = [
+    { key: 'plans', label: '套餐档位配额', icon: Layers },
+    { key: 'coupons', label: '优惠码管理', icon: TicketPercent },
+    { key: 'affiliates', label: '主播 CPS 分销', icon: Handshake },
+    { key: 'reminders', label: '温和到期提醒', icon: BellRing },
+  ];
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-700">
-        <div className="flex flex-wrap gap-2">
-          {(
-            [
-              ['plans', '套餐档位配额'],
-              ['coupons', '优惠码管理'],
-              ['affiliates', '主播 CPS 分销'],
-              ['reminders', '温和到期提醒'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setTab(key)}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                tab === key
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+    <div className="space-y-5">
+      {/* 顶部标题与分段切换 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-[var(--xq-text-primary)] flex items-center gap-2">
+            <SlidersHorizontal className="h-5 w-5 text-[var(--xq-accent)]" />
+            <span>档位与推广配置</span>
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--xq-text-muted)]">
+            管理会员权益配额、优惠码核销、主播 CPS 分销结算与会员临期提醒
+          </p>
         </div>
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void loadCurrentTab(tab)}
-          className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600"
-        >
-          {loading ? '同步中…' : '刷新'}
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-1 text-xs">
+            {subTabs.map(({ key, label, icon: Icon }) => {
+              const active = tab === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTab(key)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[var(--xq-accent-bg)] text-[var(--xq-accent-fg)] font-semibold'
+                      : 'text-[var(--xq-text-secondary)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadCurrentTab(tab)}
+            className={SECONDARY_BTN_CLS}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>{loading ? '同步中…' : '刷新'}</span>
+          </button>
+        </div>
       </div>
 
       {statusMsg && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-          {statusMsg}
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--xq-jade)]/35 bg-[var(--xq-jade-soft)] px-3.5 py-2.5 text-xs text-[var(--xq-jade)]">
+          <span>{statusMsg}</span>
+          <button
+            type="button"
+            onClick={() => setStatusMsg(null)}
+            className="opacity-70 hover:opacity-100 cursor-pointer"
+            aria-label="关闭提示"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
       {errorMsg && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-          {errorMsg}
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--xq-crimson)]/35 bg-[var(--xq-crimson-soft)] px-3.5 py-2.5 text-xs text-[var(--xq-crimson)]">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="opacity-70 hover:opacity-100 cursor-pointer"
+            aria-label="关闭错误提示"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
+      {/* 1. 套餐档位配额 */}
       {tab === 'plans' && (
         <div className="space-y-4">
-          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+          <div className="overflow-x-auto rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)]">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                <tr>
-                  <th className="px-3 py-2">Code (只读)</th>
-                  <th className="px-3 py-2">名称</th>
-                  <th className="px-3 py-2">云棋谱</th>
-                  <th className="px-3 py-2">设备数</th>
-                  <th className="px-3 py-2">AI 识谱/日</th>
-                  <th className="px-3 py-2">AI 教练/日</th>
-                  <th className="px-3 py-2">自动下棋 / 直播</th>
-                  <th className="px-3 py-2">操作</th>
+              <thead>
+                <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-elevated)]/60 text-[var(--xq-text-muted)]">
+                  <th className="px-4 py-3 font-medium">档位编码</th>
+                  <th className="px-4 py-3 font-medium">显示名称</th>
+                  <th className="px-4 py-3 font-medium">云棋谱上限</th>
+                  <th className="px-4 py-3 font-medium">设备数</th>
+                  <th className="px-4 py-3 font-medium">AI 识谱 / 日</th>
+                  <th className="px-4 py-3 font-medium">AI 教练 / 日</th>
+                  <th className="px-4 py-3 font-medium">高级能力</th>
+                  <th className="px-4 py-3 font-medium text-right">操作</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                {plans.map((p) => (
-                  <tr key={p.code}>
-                    <td className="px-3 py-2 font-mono font-semibold">{p.code}</td>
-                    <td className="px-3 py-2">{p.name}</td>
-                    <td className="px-3 py-2">{p.features.maxSyncedGames}</td>
-                    <td className="px-3 py-2">{p.features.maxDevices}</td>
-                    <td className="px-3 py-2">{p.features.visionDaily}</td>
-                    <td className="px-3 py-2">{p.features.aiCoachDaily}</td>
-                    <td className="px-3 py-2">
-                      {p.features.linkAutoPlay ? '自动下棋' : '—'} /{' '}
-                      {p.features.liveBroadcast ? '直播' : '—'}
-                    </td>
-                    <td className="px-3 py-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingPlan(structuredClone(p))}
-                        className="text-emerald-600 hover:underline"
-                      >
-                        编辑配额
-                      </button>
+              <tbody className="divide-y divide-[var(--xq-border)]">
+                {plans.map((p) => {
+                  const isEditing = editingPlan?.code === p.code;
+                  return (
+                    <tr
+                      key={p.code}
+                      className={`transition-colors ${
+                        isEditing
+                          ? 'bg-[var(--xq-accent-soft)]'
+                          : 'hover:bg-[var(--xq-bg-elevated)]/50'
+                      }`}
+                    >
+                      <td className="px-4 py-3">
+                        <span className="font-mono-num rounded bg-[var(--xq-bg-elevated)] px-2 py-0.5 font-semibold text-[var(--xq-text-primary)]">
+                          {p.code}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-[var(--xq-text-primary)]">{p.name}</td>
+                      <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
+                        {p.features.maxSyncedGames.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
+                        {p.features.maxDevices}
+                      </td>
+                      <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
+                        {p.features.visionDaily}
+                      </td>
+                      <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
+                        {p.features.aiCoachDaily}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
+                              p.features.linkAutoPlay
+                                ? 'border-[var(--xq-jade)]/35 bg-[var(--xq-jade-soft)] text-[var(--xq-jade)]'
+                                : 'border-[var(--xq-border)] bg-[var(--xq-bg-subtle)] text-[var(--xq-text-muted)]'
+                            }`}
+                          >
+                            {p.features.linkAutoPlay && <Check className="h-3 w-3" />}
+                            自动下棋
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
+                              p.features.liveBroadcast
+                                ? 'border-[var(--xq-celadon)]/35 bg-[var(--xq-celadon-soft)] text-[var(--xq-celadon)]'
+                                : 'border-[var(--xq-border)] bg-[var(--xq-bg-subtle)] text-[var(--xq-text-muted)]'
+                            }`}
+                          >
+                            {p.features.liveBroadcast && <Check className="h-3 w-3" />}
+                            数字人直播
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setEditingPlan(structuredClone(p))}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--xq-border)] px-2.5 py-1 text-xs font-medium text-[var(--xq-accent)] hover:border-[var(--xq-accent)] hover:bg-[var(--xq-accent-soft)] transition-colors cursor-pointer"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          <span>编辑配额</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {plans.length === 0 && !loading && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-10 text-center text-[var(--xq-text-muted)]">
+                      暂无档位配置数据
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
@@ -287,35 +433,42 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
           {editingPlan && (
             <form
               onSubmit={handleSavePlan}
-              className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 text-xs dark:border-emerald-800 dark:bg-slate-800/60"
+              className="space-y-4 rounded-xl border border-[var(--xq-accent)]/45 bg-[var(--xq-bg-surface)] p-5 text-xs"
             >
-              <div className="flex items-center justify-between">
-                <span className="font-semibold">
-                  编辑档位：<code className="font-mono">{editingPlan.code}</code>
-                </span>
+              <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-[var(--xq-text-primary)]">
+                    编辑档位配额
+                  </span>
+                  <code className="font-mono-num rounded bg-[var(--xq-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--xq-accent)]">
+                    {editingPlan.code}
+                  </code>
+                </div>
                 <button
                   type="button"
                   onClick={() => setEditingPlan(null)}
-                  className="text-slate-500 hover:text-slate-800"
+                  className="rounded-lg p-1 text-[var(--xq-text-muted)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+                  aria-label="关闭编辑"
                 >
-                  取消
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                <label className="space-y-1">
-                  <span>显示名称</span>
+
+              <div className="grid grid-cols-2 gap-3.5 md:grid-cols-4">
+                <label className="space-y-1.5">
+                  <span className="text-[var(--xq-text-secondary)]">显示名称</span>
                   <input
-                    className="w-full rounded border px-2 py-1"
+                    className={INPUT_CLS}
                     value={editingPlan.name}
                     onChange={(e) => setEditingPlan({ ...editingPlan, name: e.target.value })}
                   />
                 </label>
-                <label className="space-y-1">
-                  <span>云棋谱上限</span>
+                <label className="space-y-1.5">
+                  <span className="text-[var(--xq-text-secondary)]">云棋谱上限</span>
                   <input
                     type="number"
                     min={1}
-                    className="w-full rounded border px-2 py-1"
+                    className={`${INPUT_CLS} font-mono-num`}
                     value={editingPlan.features.maxSyncedGames}
                     onChange={(e) =>
                       setEditingPlan({
@@ -325,12 +478,12 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                     }
                   />
                 </label>
-                <label className="space-y-1">
-                  <span>最大设备数</span>
+                <label className="space-y-1.5">
+                  <span className="text-[var(--xq-text-secondary)]">最大设备数</span>
                   <input
                     type="number"
                     min={1}
-                    className="w-full rounded border px-2 py-1"
+                    className={`${INPUT_CLS} font-mono-num`}
                     value={editingPlan.features.maxDevices}
                     onChange={(e) =>
                       setEditingPlan({
@@ -340,12 +493,12 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                     }
                   />
                 </label>
-                <label className="space-y-1">
-                  <span>快照保留天数</span>
+                <label className="space-y-1.5">
+                  <span className="text-[var(--xq-text-secondary)]">快照保留天数</span>
                   <input
                     type="number"
                     min={1}
-                    className="w-full rounded border px-2 py-1"
+                    className={`${INPUT_CLS} font-mono-num`}
                     value={editingPlan.features.snapshotDays}
                     onChange={(e) =>
                       setEditingPlan({
@@ -355,12 +508,12 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                     }
                   />
                 </label>
-                <label className="space-y-1">
-                  <span>AI 识谱 / 日</span>
+                <label className="space-y-1.5">
+                  <span className="text-[var(--xq-text-secondary)]">AI 识谱 / 日</span>
                   <input
                     type="number"
                     min={0}
-                    className="w-full rounded border px-2 py-1"
+                    className={`${INPUT_CLS} font-mono-num`}
                     value={editingPlan.features.visionDaily}
                     onChange={(e) =>
                       setEditingPlan({
@@ -370,12 +523,12 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                     }
                   />
                 </label>
-                <label className="space-y-1">
-                  <span>AI 教练 / 日</span>
+                <label className="space-y-1.5">
+                  <span className="text-[var(--xq-text-secondary)]">AI 教练 / 日</span>
                   <input
                     type="number"
                     min={0}
-                    className="w-full rounded border px-2 py-1"
+                    className={`${INPUT_CLS} font-mono-num`}
                     value={editingPlan.features.aiCoachDaily}
                     onChange={(e) =>
                       setEditingPlan({
@@ -385,9 +538,10 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                     }
                   />
                 </label>
-                <label className="flex items-center gap-2 pt-4">
+                <label className="flex items-center gap-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-3 py-2 self-end cursor-pointer">
                   <input
                     type="checkbox"
+                    className="accent-[var(--xq-accent-bg)]"
                     checked={editingPlan.features.linkAutoPlay}
                     onChange={(e) =>
                       setEditingPlan({
@@ -396,11 +550,12 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                       })
                     }
                   />
-                  <span>允许连线自动下棋</span>
+                  <span className="text-[var(--xq-text-primary)]">允许连线自动下棋</span>
                 </label>
-                <label className="flex items-center gap-2 pt-4">
+                <label className="flex items-center gap-2 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-3 py-2 self-end cursor-pointer">
                   <input
                     type="checkbox"
+                    className="accent-[var(--xq-accent-bg)]"
                     checked={editingPlan.features.liveBroadcast}
                     onChange={(e) =>
                       setEditingPlan({
@@ -409,242 +564,408 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                       })
                     }
                   />
-                  <span>允许数字人直播</span>
+                  <span className="text-[var(--xq-text-primary)]">允许数字人直播</span>
                 </label>
               </div>
-              <button
-                type="submit"
-                disabled={loading}
-                className="rounded-md bg-emerald-600 px-4 py-1.5 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                保存档位配置
-              </button>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--xq-border)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingPlan(null)}
+                  className={SECONDARY_BTN_CLS}
+                >
+                  取消
+                </button>
+                <button type="submit" disabled={loading} className={PRIMARY_BTN_CLS}>
+                  {loading ? '保存中…' : '保存档位配置'}
+                </button>
+              </div>
             </form>
           )}
         </div>
       )}
 
+      {/* 2. 优惠码管理 */}
       {tab === 'coupons' && (
         <div className="space-y-4">
           <form
             onSubmit={handleCreateCoupon}
-            className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-4 text-xs md:grid-cols-4 dark:border-slate-700"
+            className="space-y-4 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 text-xs"
           >
-            <input
-              required
-              placeholder="优惠码 (如 QIPU2026)"
-              className="rounded border px-2 py-1.5 font-mono uppercase"
-              value={couponCode}
-              onChange={(e) => setCouponCode(e.target.value)}
-            />
-            <input
-              placeholder="说明 (如 棋友专享立减 ¥5)"
-              className="rounded border px-2 py-1.5"
-              value={couponDesc}
-              onChange={(e) => setCouponDesc(e.target.value)}
-            />
-            <select
-              className="rounded border px-2 py-1.5"
-              value={couponType}
-              onChange={(e) => setCouponType(e.target.value as 'fixed_cents' | 'percent_off')}
-            >
-              <option value="fixed_cents">直减金额（分）</option>
-              <option value="percent_off">折扣百分比（1-99）</option>
-            </select>
-            <input
-              type="number"
-              min={1}
-              required
-              placeholder="优惠值（分或%）"
-              className="rounded border px-2 py-1.5"
-              value={couponValue}
-              onChange={(e) => setCouponValue(Number(e.target.value))}
-            />
-            <input
-              type="number"
-              min={0}
-              placeholder="门槛金额（分）"
-              className="rounded border px-2 py-1.5"
-              value={couponMinCents}
-              onChange={(e) => setCouponMinCents(Number(e.target.value))}
-            />
-            <input
-              type="number"
-              min={1}
-              placeholder="总限量（留空不限）"
-              className="rounded border px-2 py-1.5"
-              value={couponMaxUses}
-              onChange={(e) => setCouponMaxUses(e.target.value)}
-            />
-            <input
-              type="number"
-              min={1}
-              placeholder="单用户限领"
-              className="rounded border px-2 py-1.5"
-              value={couponPerUser}
-              onChange={(e) => setCouponPerUser(Number(e.target.value))}
-            />
-            <input
-              placeholder="活动标签 (可选)"
-              className="rounded border px-2 py-1.5"
-              value={couponTag}
-              onChange={(e) => setCouponTag(e.target.value)}
-            />
-            <div className="col-span-2 md:col-span-4">
-              <button
-                type="submit"
-                disabled={loading}
-                className="rounded-md bg-emerald-600 px-4 py-1.5 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                新建优惠码
+            <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-2.5">
+              <span className="text-sm font-semibold text-[var(--xq-text-primary)]">新建优惠码</span>
+              <span className="text-[11px] text-[var(--xq-text-muted)]">
+                支持立减金额（分）或折扣百分比
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4">
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">优惠码 *</span>
+                <input
+                  required
+                  placeholder="如 QIPU2026"
+                  className={`${INPUT_CLS} font-mono-num uppercase`}
+                  value={couponCode}
+                  onChange={(e) => setCouponCode(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">说明文案</span>
+                <input
+                  placeholder="如 棋友专享立减 ¥5"
+                  className={INPUT_CLS}
+                  value={couponDesc}
+                  onChange={(e) => setCouponDesc(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">优惠类型</span>
+                <select
+                  className={INPUT_CLS}
+                  value={couponType}
+                  onChange={(e) => setCouponType(e.target.value as 'fixed_cents' | 'percent_off')}
+                >
+                  <option value="fixed_cents">直减金额（分）</option>
+                  <option value="percent_off">折扣百分比（1-99）</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">
+                  {couponType === 'fixed_cents' ? '立减金额（分）*' : '折扣比例（1-99%）*'}
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  className={`${INPUT_CLS} font-mono-num`}
+                  value={couponValue}
+                  onChange={(e) => setCouponValue(Number(e.target.value))}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">使用门槛（分，0 不限）</span>
+                <input
+                  type="number"
+                  min={0}
+                  className={`${INPUT_CLS} font-mono-num`}
+                  value={couponMinCents}
+                  onChange={(e) => setCouponMinCents(Number(e.target.value))}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">总限量（留空不限）</span>
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="不限"
+                  className={`${INPUT_CLS} font-mono-num`}
+                  value={couponMaxUses}
+                  onChange={(e) => setCouponMaxUses(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">单用户限领次数</span>
+                <input
+                  type="number"
+                  min={1}
+                  className={`${INPUT_CLS} font-mono-num`}
+                  value={couponPerUser}
+                  onChange={(e) => setCouponPerUser(Number(e.target.value))}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">活动标签（可选）</span>
+                <input
+                  placeholder="如 2026_spring"
+                  className={INPUT_CLS}
+                  value={couponTag}
+                  onChange={(e) => setCouponTag(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end">
+              <button type="submit" disabled={loading} className={PRIMARY_BTN_CLS}>
+                <Plus className="h-3.5 w-3.5" />
+                <span>新建优惠码</span>
               </button>
             </div>
           </form>
 
-          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+          <div className="overflow-x-auto rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)]">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800">
-                <tr>
-                  <th className="px-3 py-2">优惠码</th>
-                  <th className="px-3 py-2">优惠规则</th>
-                  <th className="px-3 py-2">已核销 / 限量</th>
-                  <th className="px-3 py-2">活动标签</th>
-                  <th className="px-3 py-2">状态</th>
+              <thead>
+                <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-elevated)]/60 text-[var(--xq-text-muted)]">
+                  <th className="px-4 py-3 font-medium">优惠码</th>
+                  <th className="px-4 py-3 font-medium">优惠规则</th>
+                  <th className="px-4 py-3 font-medium">已核销 / 限量</th>
+                  <th className="px-4 py-3 font-medium">活动标签</th>
+                  <th className="px-4 py-3 font-medium">状态</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+              <tbody className="divide-y divide-[var(--xq-border)]">
                 {coupons.map((c) => (
-                  <tr key={c.id}>
-                    <td className="px-3 py-2 font-mono font-semibold">{c.code}</td>
-                    <td className="px-3 py-2">
-                      {c.discountType === 'fixed_cents'
-                        ? `立减 ${centsToYuan(c.discountValue)}`
-                        : `减 ${c.discountValue}%`}
-                      {c.minAmountCents > 0 ? `（满 ${centsToYuan(c.minAmountCents)}）` : ''}
+                  <tr key={c.id} className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors">
+                    <td className="px-4 py-3">
+                      <span className="font-mono-num rounded bg-[var(--xq-bg-elevated)] px-2 py-0.5 font-semibold text-[var(--xq-text-primary)]">
+                        {c.code}
+                      </span>
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-4 py-3 text-[var(--xq-text-primary)]">
+                      <span className="font-semibold text-[var(--xq-accent)]">
+                        {c.discountType === 'fixed_cents'
+                          ? `立减 ${centsToYuan(c.discountValue)}`
+                          : `减 ${c.discountValue}%`}
+                      </span>
+                      {c.minAmountCents > 0 && (
+                        <span className="ml-1 text-[var(--xq-text-muted)]">
+                          （满 {centsToYuan(c.minAmountCents)}）
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
                       {c.usedCount} / {c.maxUses ?? '不限'}
                     </td>
-                    <td className="px-3 py-2">{c.campaignTag || '—'}</td>
-                    <td className="px-3 py-2">{c.active ? '启用' : '停用'}</td>
+                    <td className="px-4 py-3 text-[var(--xq-text-secondary)]">
+                      {c.campaignTag || '—'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                          c.active
+                            ? 'border-[var(--xq-jade)]/35 bg-[var(--xq-jade-soft)] text-[var(--xq-jade)]'
+                            : 'border-[var(--xq-border)] bg-[var(--xq-bg-subtle)] text-[var(--xq-text-muted)]'
+                        }`}
+                      >
+                        {c.active ? '启用' : '停用'}
+                      </span>
+                    </td>
                   </tr>
                 ))}
+                {coupons.length === 0 && !loading && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-[var(--xq-text-muted)]">
+                      暂无优惠码记录
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
         </div>
       )}
 
+      {/* 3. 主播 CPS 分销 */}
       {tab === 'affiliates' && (
         <div className="space-y-4">
+          {/* 分销汇总 KPI 条 */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
+              <div className="text-[12px] text-[var(--xq-text-muted)]">分销合作方 / 有效订单</div>
+              <div className="mt-1.5 flex items-baseline gap-2 font-mono-num">
+                <span className="text-2xl font-semibold text-[var(--xq-text-primary)]">
+                  {affiliates.length}
+                </span>
+                <span className="text-xs text-[var(--xq-text-muted)]">
+                  位 · 共 {affiliateTotals.orders.toLocaleString()} 单
+                </span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
+              <div className="text-[12px] text-[var(--xq-text-muted)]">待结算佣金</div>
+              <div className="mt-1.5 font-mono-num text-2xl font-semibold text-[var(--xq-amber)]">
+                {centsToYuan(affiliateTotals.pendingCents)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
+              <div className="text-[12px] text-[var(--xq-text-muted)]">累计已结算佣金</div>
+              <div className="mt-1.5 font-mono-num text-2xl font-semibold text-[var(--xq-jade)]">
+                {centsToYuan(affiliateTotals.settledCents)}
+              </div>
+            </div>
+          </div>
+
           <form
             onSubmit={handleUpsertAffiliate}
-            className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 p-4 text-xs md:grid-cols-3 dark:border-slate-700"
+            className="space-y-4 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 text-xs"
           >
-            <input
-              required
-              placeholder="合作方编码 (如 KOL_WANG)"
-              className="rounded border px-2 py-1.5 font-mono uppercase"
-              value={affCode}
-              onChange={(e) => setAffCode(e.target.value)}
-            />
-            <input
-              required
-              placeholder="主播 / 渠道名称"
-              className="rounded border px-2 py-1.5"
-              value={affName}
-              onChange={(e) => setAffName(e.target.value)}
-            />
-            <input
-              type="number"
-              min={0}
-              max={5000}
-              placeholder="佣金万分比 (2000 = 20%)"
-              className="rounded border px-2 py-1.5"
-              value={affBps}
-              onChange={(e) => setAffBps(Number(e.target.value))}
-            />
-            <input
-              placeholder="绑定下载渠道码 (可选)"
-              className="rounded border px-2 py-1.5"
-              value={affChannel}
-              onChange={(e) => setAffChannel(e.target.value)}
-            />
-            <input
-              placeholder="绑定专属优惠码 (可选)"
-              className="rounded border px-2 py-1.5 font-mono uppercase"
-              value={affCoupon}
-              onChange={(e) => setAffCoupon(e.target.value)}
-            />
-            <input
-              placeholder="备注 (可选)"
-              className="rounded border px-2 py-1.5"
-              value={affNotes}
-              onChange={(e) => setAffNotes(e.target.value)}
-            />
-            <div className="col-span-2 md:col-span-3">
-              <button
-                type="submit"
-                disabled={loading}
-                className="rounded-md bg-emerald-600 px-4 py-1.5 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                保存分销合作方
+            <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-2.5">
+              <span className="text-sm font-semibold text-[var(--xq-text-primary)]">
+                新增 / 更新分销合作方
+              </span>
+              <span className="text-[11px] text-[var(--xq-text-muted)]">
+                支持绑定下载渠道码或专属优惠码自动归因
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">合作方编码 *</span>
+                <input
+                  required
+                  placeholder="如 KOL_WANG"
+                  className={`${INPUT_CLS} font-mono-num uppercase`}
+                  value={affCode}
+                  onChange={(e) => setAffCode(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">主播 / 渠道名称 *</span>
+                <input
+                  required
+                  placeholder="如 王老师象棋直播间"
+                  className={INPUT_CLS}
+                  value={affName}
+                  onChange={(e) => setAffName(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">
+                  佣金万分比（当前 {(affBps / 100).toFixed(1)}%）
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  placeholder="2000 = 20%"
+                  className={`${INPUT_CLS} font-mono-num`}
+                  value={affBps}
+                  onChange={(e) => setAffBps(Number(e.target.value))}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">绑定下载渠道码（可选）</span>
+                <input
+                  placeholder="如 douyin_wang"
+                  className={`${INPUT_CLS} font-mono-num`}
+                  value={affChannel}
+                  onChange={(e) => setAffChannel(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">绑定专属优惠码（可选）</span>
+                <input
+                  placeholder="如 WANG2026"
+                  className={`${INPUT_CLS} font-mono-num uppercase`}
+                  value={affCoupon}
+                  onChange={(e) => setAffCoupon(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">备注（可选）</span>
+                <input
+                  placeholder="结算周期或联系方式"
+                  className={INPUT_CLS}
+                  value={affNotes}
+                  onChange={(e) => setAffNotes(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end">
+              <button type="submit" disabled={loading} className={PRIMARY_BTN_CLS}>
+                <Plus className="h-3.5 w-3.5" />
+                <span>保存分销合作方</span>
               </button>
             </div>
           </form>
 
-          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+          <div className="overflow-x-auto rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)]">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800">
-                <tr>
-                  <th className="px-3 py-2">编码</th>
-                  <th className="px-3 py-2">名称</th>
-                  <th className="px-3 py-2">绑定优惠码 / 渠道</th>
-                  <th className="px-3 py-2">佣金比例</th>
-                  <th className="px-3 py-2">有效单数</th>
-                  <th className="px-3 py-2">待结算 / 已结算</th>
+              <thead>
+                <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-elevated)]/60 text-[var(--xq-text-muted)]">
+                  <th className="px-4 py-3 font-medium">合作方编码</th>
+                  <th className="px-4 py-3 font-medium">主播 / 渠道名称</th>
+                  <th className="px-4 py-3 font-medium">绑定优惠码 / 渠道码</th>
+                  <th className="px-4 py-3 font-medium">佣金比例</th>
+                  <th className="px-4 py-3 font-medium">有效单数</th>
+                  <th className="px-4 py-3 font-medium">待结算 / 已结算</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+              <tbody className="divide-y divide-[var(--xq-border)]">
                 {affiliates.map((a) => (
-                  <tr key={a.code}>
-                    <td className="px-3 py-2 font-mono font-semibold">{a.code}</td>
-                    <td className="px-3 py-2">{a.partnerName}</td>
-                    <td className="px-3 py-2 font-mono">
+                  <tr key={a.code} className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors">
+                    <td className="px-4 py-3">
+                      <span className="font-mono-num rounded bg-[var(--xq-bg-elevated)] px-2 py-0.5 font-semibold text-[var(--xq-text-primary)]">
+                        {a.code}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-medium text-[var(--xq-text-primary)]">
+                      {a.partnerName}
+                    </td>
+                    <td className="px-4 py-3 font-mono-num text-[var(--xq-text-secondary)]">
                       {a.couponCode || '—'} / {a.downloadChannelCode || '—'}
                     </td>
-                    <td className="px-3 py-2">{(a.commissionBps / 100).toFixed(1)}%</td>
-                    <td className="px-3 py-2">{a.totalOrders}</td>
-                    <td className="px-3 py-2">
-                      {centsToYuan(a.pendingCommissionCents)} /{' '}
-                      {centsToYuan(a.settledCommissionCents)}
+                    <td className="px-4 py-3 font-mono-num font-semibold text-[var(--xq-accent)]">
+                      {(a.commissionBps / 100).toFixed(1)}%
+                    </td>
+                    <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
+                      {a.totalOrders}
+                    </td>
+                    <td className="px-4 py-3 font-mono-num">
+                      <span className="font-medium text-[var(--xq-amber)]">
+                        {centsToYuan(a.pendingCommissionCents)}
+                      </span>
+                      <span className="mx-1 text-[var(--xq-text-muted)]">/</span>
+                      <span className="font-medium text-[var(--xq-jade)]">
+                        {centsToYuan(a.settledCommissionCents)}
+                      </span>
                     </td>
                   </tr>
                 ))}
+                {affiliates.length === 0 && !loading && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-[var(--xq-text-muted)]">
+                      暂无分销合作方，可在上方表单添加首位推广主播
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
 
           {commissions.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+            <div className="overflow-x-auto rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)]">
+              <div className="border-b border-[var(--xq-border)] px-4 py-3 text-xs font-semibold text-[var(--xq-text-primary)]">
+                最近分销佣金明细（前 30 条）
+              </div>
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800">
-                  <tr>
-                    <th className="px-3 py-2">合作方</th>
-                    <th className="px-3 py-2">订单金额</th>
-                    <th className="px-3 py-2">佣金</th>
-                    <th className="px-3 py-2">状态</th>
+                <thead>
+                  <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-elevated)]/60 text-[var(--xq-text-muted)]">
+                    <th className="px-4 py-2.5 font-medium">合作方</th>
+                    <th className="px-4 py-2.5 font-medium">订单金额</th>
+                    <th className="px-4 py-2.5 font-medium">归因佣金</th>
+                    <th className="px-4 py-2.5 font-medium">状态</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                  {commissions.slice(0, 30).map((cm) => (
-                    <tr key={cm.id}>
-                      <td className="px-3 py-2 font-mono">{cm.partnerCode}</td>
-                      <td className="px-3 py-2">{centsToYuan(cm.orderAmountCents)}</td>
-                      <td className="px-3 py-2 font-medium">{centsToYuan(cm.commissionCents)}</td>
-                      <td className="px-3 py-2">{cm.status}</td>
-                    </tr>
-                  ))}
+                <tbody className="divide-y divide-[var(--xq-border)]">
+                  {commissions.slice(0, 30).map((cm) => {
+                    const badge = commissionStatusBadge(cm.status);
+                    return (
+                      <tr
+                        key={cm.id}
+                        className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors"
+                      >
+                        <td className="px-4 py-2.5 font-mono-num font-medium text-[var(--xq-text-primary)]">
+                          {cm.partnerCode}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono-num text-[var(--xq-text-secondary)]">
+                          {centsToYuan(cm.orderAmountCents)}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono-num font-semibold text-[var(--xq-accent)]">
+                          {centsToYuan(cm.commissionCents)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -652,25 +973,40 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
         </div>
       )}
 
+      {/* 4. 温和到期提醒 */}
       {tab === 'reminders' && (
-        <div className="space-y-3 rounded-lg border border-slate-200 p-4 text-xs dark:border-slate-700">
-          <p className="text-slate-600 dark:text-slate-300">
-            扫描 7 天内即将到期的试用与付费会员（自动跳过终身版），按「试用剩 2 天 / 会员剩 7、3、1 天」发送无弹窗温和站内信，内置幂等去重，可随时手动触发或接入每日 Cron。
-          </p>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void handleRunReminders()}
-            className="rounded-md bg-emerald-600 px-4 py-1.5 font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-          >
-            立即扫描并发送到期提醒
-          </button>
-          {reminderStats && (
-            <div className="text-emerald-700 dark:text-emerald-400">
-              最近执行结果：扫描 {reminderStats.scannedUsers} 人，新发送{' '}
-              {reminderStats.sentMessages} 条提醒。
+        <div className="space-y-4 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-5 text-xs">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]">
+              <BellRing className="h-4 w-4" />
             </div>
-          )}
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold text-[var(--xq-text-primary)]">
+                会员到期温和站内信扫描
+              </h3>
+              <p className="leading-relaxed text-[var(--xq-text-secondary)]">
+                扫描 7 天内即将到期的试用与付费会员（自动跳过终身版），按「试用剩 2 天 / 会员剩 7、3、1 天」发送无弹窗温和站内信，内置幂等去重，可随时手动触发或接入每日 Cron。
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleRunReminders()}
+              className={PRIMARY_BTN_CLS}
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              <span>{loading ? '扫描中…' : '立即扫描并发送到期提醒'}</span>
+            </button>
+
+            {reminderStats && (
+              <div className="rounded-lg border border-[var(--xq-jade)]/35 bg-[var(--xq-jade-soft)] px-3 py-1.5 text-xs font-medium text-[var(--xq-jade)]">
+                最近执行：扫描 {reminderStats.scannedUsers} 人，新发送 {reminderStats.sentMessages} 条提醒
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
