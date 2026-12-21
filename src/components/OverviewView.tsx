@@ -72,6 +72,12 @@ export function OverviewView({
       ? Math.round(overview.totalSyncStorageBytes / overview.totalSyncedGames)
       : 0;
 
+  const onlineBreakdownSubtitle = overview.onlineBreakdown15m
+    ? `近15分 桌面 ${overview.onlineBreakdown15m.desktop} · 小程序 ${overview.onlineBreakdown15m.weapp} · H5 ${overview.onlineBreakdown15m.h5} / 有效会话 ${overview.activeSessions.toLocaleString()}`
+    : overview.sessionBreakdown
+      ? `有效会话 ${overview.activeSessions.toLocaleString()} · 桌面 ${overview.sessionBreakdown.desktop} · 小程序 ${overview.sessionBreakdown.weapp} · H5 ${overview.sessionBreakdown.h5}`
+      : `有效会话 ${overview.activeSessions.toLocaleString()}`;
+
   const flags: { label: string; keyName: string; enabled: boolean; activeText: string; offText: string }[] = [
     {
       label: '管理台访问模式',
@@ -204,12 +210,11 @@ export function OverviewView({
                 在线 · 24h活跃 {(overview.activeUsers24h ?? 0).toLocaleString()}
               </span>
             </div>
-            <div className="mt-2 text-[12px] text-[var(--xq-text-secondary)] truncate">
-              {overview.onlineBreakdown15m
-                ? `近15分 桌面 ${overview.onlineBreakdown15m.desktop} · 小程序 ${overview.onlineBreakdown15m.weapp} · H5 ${overview.onlineBreakdown15m.h5} · 有效会话 ${overview.activeSessions.toLocaleString()}`
-                : overview.sessionBreakdown
-                  ? `有效会话 ${overview.activeSessions.toLocaleString()} · 桌面 ${overview.sessionBreakdown.desktop} · 小程序 ${overview.sessionBreakdown.weapp} · H5 ${overview.sessionBreakdown.h5}`
-                  : `有效会话 ${overview.activeSessions.toLocaleString()}`}
+            <div
+              title={onlineBreakdownSubtitle}
+              className="mt-2 text-[12px] text-[var(--xq-text-secondary)] truncate"
+            >
+              {onlineBreakdownSubtitle}
             </div>
           </div>
 
