@@ -195,14 +195,21 @@ export function OverviewView({
           </button>
 
           <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5">
-            <div className="text-[12px] text-[var(--xq-text-muted)]">活跃登录设备会话</div>
-            <div className="mt-1.5 font-mono-num text-2xl sm:text-[26px] font-semibold tracking-tight text-[var(--xq-text-primary)]">
-              {overview.activeSessions.toLocaleString()}
+            <div className="text-[12px] text-[var(--xq-text-muted)]">当前在线 · 有效会话</div>
+            <div className="mt-1.5 flex items-baseline gap-2">
+              <span className="font-mono-num text-2xl sm:text-[26px] font-semibold tracking-tight text-[var(--xq-jade)]">
+                {(overview.onlineUsers15m ?? 0).toLocaleString()}
+              </span>
+              <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+                在线 · 24h活跃 {(overview.activeUsers24h ?? 0).toLocaleString()}
+              </span>
             </div>
             <div className="mt-2 text-[12px] text-[var(--xq-text-secondary)] truncate">
-              {overview.sessionBreakdown
-                ? `桌面 ${overview.sessionBreakdown.desktop} · 小程序 ${overview.sessionBreakdown.weapp} · H5 ${overview.sessionBreakdown.h5}`
-                : '跨桌面端 · 小程序 · H5'}
+              {overview.onlineBreakdown15m
+                ? `近15分 桌面 ${overview.onlineBreakdown15m.desktop} · 小程序 ${overview.onlineBreakdown15m.weapp} · H5 ${overview.onlineBreakdown15m.h5} · 有效会话 ${overview.activeSessions.toLocaleString()}`
+                : overview.sessionBreakdown
+                  ? `有效会话 ${overview.activeSessions.toLocaleString()} · 桌面 ${overview.sessionBreakdown.desktop} · 小程序 ${overview.sessionBreakdown.weapp} · H5 ${overview.sessionBreakdown.h5}`
+                  : `有效会话 ${overview.activeSessions.toLocaleString()}`}
             </div>
           </div>
 
