@@ -511,3 +511,62 @@ export interface BatchSummary {
   latestCreatedAt: number;
   expiresAt: number | null;
 }
+
+export type TrainingPuzzleKind = 'tactic' | 'endgame' | 'blindfold' | 'anti_trap' | 'daily';
+
+export interface TrainingPuzzleItem {
+  itemKey: string;
+  kind: TrainingPuzzleKind;
+  title: string;
+  category: string;
+  categoryLabel: string;
+  fen: string;
+  solutionIccs: string[];
+  meta: Record<string, unknown>;
+  accessTier: 'free' | 'pro';
+  packTag: string;
+  minClientVersion?: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  version: number;
+}
+
+export interface UpsertTrainingPuzzleInput {
+  itemKey: string;
+  kind: TrainingPuzzleKind;
+  title: string;
+  category?: string;
+  categoryLabel?: string;
+  fen: string;
+  solutionIccs: string[];
+  meta?: Record<string, unknown>;
+  accessTier?: 'free' | 'pro';
+  packTag?: string;
+  minClientVersion?: string | null;
+  sortOrder?: number;
+  isActive?: boolean;
+}
+
+export interface TrainingPuzzlePreviewItem {
+  itemKey: string;
+  title: string;
+  kind: string;
+  accessTier: string;
+  valid: boolean;
+  error?: string | null;
+  sideToMove?: string | null;
+  pieceCount: number;
+  boardRows: string[];
+}
+
+export interface BatchPreviewTrainingPuzzlesResponse {
+  total: number;
+  validCount: number;
+  invalidCount: number;
+  results: TrainingPuzzlePreviewItem[];
+}
+
+export interface BatchImportTrainingPuzzlesResponse {
+  imported: number;
+  latestVersion: number;
+}

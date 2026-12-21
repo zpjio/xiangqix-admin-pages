@@ -4,7 +4,7 @@ import { AiGatewayView } from './components/AiGatewayView';
 import { AuditLogsView } from './components/AuditLogsView';
 import { BillingOrdersView } from './components/BillingOrdersView';
 import { CommercializationConfigPanel } from './components/CommercializationConfigPanel';
-import { ContentPublishingView } from './components/ContentPublishingView';
+import { ContentHubView } from './components/ContentHubView';
 import { DownloadStatsView } from './components/DownloadStatsView';
 import { LoginGate } from './components/LoginGate';
 import { MessagesAdminView } from './components/MessagesAdminView';
@@ -315,7 +315,7 @@ export default function App() {
         )}
 
         {activeTab === 'content' && (
-          <ContentPublishingView
+          <ContentHubView
             api={api}
             refreshSignal={refreshSignal}
             onNotify={pushToast}
