@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminShell } from './components/AdminShell';
+import { AiGatewayView } from './components/AiGatewayView';
 import { AuditLogsView } from './components/AuditLogsView';
 import { BillingOrdersView } from './components/BillingOrdersView';
 import { CommercializationConfigPanel } from './components/CommercializationConfigPanel';
@@ -270,6 +271,15 @@ export default function App() {
           <CommercializationConfigPanel
             apiBase=""
             token={getStoredSessionToken()}
+            onNotify={pushToast}
+          />
+        )}
+
+        {activeTab === 'ai' && (
+          <AiGatewayView
+            apiBase=""
+            token={getStoredSessionToken()}
+            refreshSignal={refreshSignal}
             onNotify={pushToast}
           />
         )}
