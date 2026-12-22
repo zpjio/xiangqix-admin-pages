@@ -13,6 +13,7 @@ import { RedeemCodesView } from './components/RedeemCodesView';
 import { SyncRecordsView } from './components/SyncRecordsView';
 import { ToastStack } from './components/ToastStack';
 import { UsersView } from './components/UsersView';
+import { VisionFeedbackView } from './components/VisionFeedbackView';
 import {
   LiveAdminApiClient,
   getStoredSessionToken,
@@ -282,6 +283,15 @@ export default function App() {
             refreshSignal={refreshSignal}
             onNotify={pushToast}
             onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {activeTab === 'vision' && (
+          <VisionFeedbackView
+            api={api}
+            refreshSignal={refreshSignal}
+            onInspectUser={handleInspectUserFromAnywhere}
+            onNotify={pushToast}
           />
         )}
 

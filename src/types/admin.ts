@@ -1,5 +1,5 @@
 export type ThemeMode = 'dark' | 'light';
-export type AdminTab = 'overview' | 'users' | 'orders' | 'commercialization' | 'ai' | 'messages' | 'codes' | 'sync' | 'content' | 'downloads' | 'audit';
+export type AdminTab = 'overview' | 'users' | 'orders' | 'commercialization' | 'ai' | 'vision' | 'messages' | 'codes' | 'sync' | 'content' | 'downloads' | 'audit';
 
 export type DownloadPlatform = 'macos' | 'windows' | 'linux' | 'other';
 export type DownloadSource = 'website' | 'desktop' | 'cdn' | 'other';
@@ -577,4 +577,62 @@ export interface BatchPreviewTrainingPuzzlesResponse {
 export interface BatchImportTrainingPuzzlesResponse {
   imported: number;
   latestVersion: number;
+}
+
+export type VisionFeedbackStatus = 'pending' | 'reviewed' | 'exported' | 'fixed' | 'ignored';
+
+export interface VisionFeedbackItem {
+  id: string;
+  userId: string;
+  source: string;
+  appName: string;
+  imageSha256: string;
+  ossKey: string;
+  imageBytes: number;
+  predictedFen: string;
+  correctedFen: string;
+  orientation: string;
+  modelId: string;
+  confidencePct: number | null;
+  platform: string;
+  appVersion: string;
+  note: string;
+  status: VisionFeedbackStatus | string;
+  fixedInModelVersion: string | null;
+  notifiedAt: string | null;
+  createdAt: string;
+}
+
+export interface VisionFeedbackAppStat {
+  appName: string;
+  count: number;
+}
+
+export interface VisionFeedbackListResponse {
+  items: VisionFeedbackItem[];
+  total: number;
+  appStats: VisionFeedbackAppStat[];
+}
+
+export interface UpdateVisionFeedbackPayload {
+  status?: VisionFeedbackStatus;
+  fixedInModelVersion?: string;
+  markNotified?: boolean;
+}
+
+export interface NotifyVisionFeedbackPayload {
+  modelVersion: string;
+  appName?: string;
+  title?: string;
+  body?: string;
+  dryRun?: boolean;
+}
+
+export interface NotifyVisionFeedbackResponse {
+  ok: boolean;
+  dryRun: boolean;
+  modelVersion: string;
+  appName: string | null;
+  notifiedUsers: number;
+  updatedSamples: number;
 }

@@ -6,6 +6,7 @@ import {
   Cloud,
   Cpu,
   Download,
+  Eye,
   KeyRound,
   LogOut,
   Menu,
@@ -71,6 +72,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: '数据与安全',
     items: [
       { id: 'ai', label: 'AI 网关与用量', shortLabel: 'AI 网关', icon: Cpu },
+      { id: 'vision', label: '识别反馈样本', shortLabel: '识图反馈', icon: Eye },
       { id: 'sync', label: '云端同步数据', shortLabel: '云数据', icon: Cloud },
       { id: 'audit', label: '安全审计日志', shortLabel: '审计', icon: ShieldAlert },
     ],

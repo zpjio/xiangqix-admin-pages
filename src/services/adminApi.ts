@@ -38,8 +38,12 @@ import type {
   TrainingPuzzleItem,
   UpsertDailyPuzzlePayload,
   UpsertTrainingPuzzleInput,
+  NotifyVisionFeedbackPayload,
+  NotifyVisionFeedbackResponse,
+  UpdateVisionFeedbackPayload,
   UserDetailResponse,
   UserStatus,
+  VisionFeedbackListResponse,
 } from '../types/admin';
 
 export interface AdminApiClient {
@@ -118,6 +122,18 @@ export interface AdminApiClient {
   toggleMessageCampaign(campaignId: string, active: boolean): Promise<void>;
   getDownloadChannel(): Promise<DownloadChannel>;
   updateDownloadChannel(payload: UpdateDownloadChannelPayload): Promise<DownloadChannel>;
+  getVisionFeedback(params?: {
+    status?: string;
+    appName?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<VisionFeedbackListResponse>;
+  updateVisionFeedback(id: string, payload: UpdateVisionFeedbackPayload): Promise<void>;
+  notifyVisionFeedback(
+    payload: NotifyVisionFeedbackPayload,
+  ): Promise<NotifyVisionFeedbackResponse>;
+  getVisionFeedbackImageDataUrl(id: string): Promise<string>;
+  exportVisionFeedbackNdjson(params?: { status?: string; limit?: number }): Promise<string>;
 }
 
 const SESSION_KEY = 'xqx_admin_session_v1';
@@ -564,5 +580,84 @@ export class LiveAdminApiClient implements AdminApiClient {
       method: 'PATCH',
       body: JSON.stringify({ active }),
     });
+  }
+
+  getVisionFeedback(params?: {
+    status?: string;
+    appName?: string;
+    limit?: number;
+    offset?: number;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.appName) qs.set('appName', params.appName);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.request<VisionFeedbackListResponse>(`/v1/admin/vision/feedback${suffix}`);
+  }
+
+  async updateVisionFeedback(id: string, payload: UpdateVisionFeedbackPayload) {
+    await this.request(`/v1/admin/vision/feedback/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  notifyVisionFeedback(payload: NotifyVisionFeedbackPayload) {
+    return this.request<NotifyVisionFeedbackResponse>('/v1/admin/vision/feedback/notify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getVisionFeedbackImageDataUrl(id: string): Promise<string> {
+    const headers: Record<string, string> = {};
+    const token = getStoredSessionToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(
+      `${this.baseUrl}/v1/admin/vision/feedback/${encodeURIComponent(id)}/image`,
+      { headers },
+    );
+    if (res.status === 401) {
+      setStoredSessionToken('');
+      this.onUnauthorized('会话已过期，请重新登录');
+      throw new Error('会话已过期，请重新登录');
+    }
+    if (!res.ok) {
+      throw new Error(`加载样本图片失败 (HTTP ${res.status})`);
+    }
+    const blob = await res.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('读取图片内容失败'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async exportVisionFeedbackNdjson(params?: {
+    status?: string;
+    limit?: number;
+  }): Promise<string> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const headers: Record<string, string> = {};
+    const token = getStoredSessionToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${this.baseUrl}/v1/admin/vision/feedback/export${suffix}`, {
+      headers,
+    });
+    if (res.status === 401) {
+      setStoredSessionToken('');
+      this.onUnauthorized('会话已过期，请重新登录');
+      throw new Error('会话已过期，请重新登录');
+    }
+    if (!res.ok) {
+      throw new Error(`导出失败 (HTTP ${res.status})`);
+    }
+    return await res.text();
   }
 }
