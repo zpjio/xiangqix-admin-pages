@@ -132,15 +132,13 @@ const TASK_META: Record<
   },
   coach_explain: {
     kind: 'chat',
-    subtitle: '针对当前盘面与引擎变例生成自然语言教练讲解',
-    wired: false,
-    wiredNote: '预留场景 · 客户端 AI 教练当前为本地自配 Key / Ollama，服务端暂未开放云端代理',
+    subtitle: '针对当前盘面与引擎变例生成自然语言教练讲解（已接入云端 AI 教练，保存即热生效）',
+    wired: true,
   },
   game_summary: {
     kind: 'chat',
-    subtitle: '对整盘对局的关键转折点、优劣手进行复盘总结',
-    wired: false,
-    wiredNote: '预留场景 · 服务端暂未开放云端复盘总结接口，开启开关暂不会影响客户端',
+    subtitle: '对整盘对局的关键转折点、优劣手进行复盘总结（已接入云端复盘总结，保存即热生效）',
+    wired: true,
   },
 };
 
