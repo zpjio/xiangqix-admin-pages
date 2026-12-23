@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Info,
   CheckCircle2,
   Cpu,
   Eye,
@@ -120,18 +121,26 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
   },
 ];
 
-const TASK_META: Record<string, { kind: 'vision' | 'chat'; subtitle: string }> = {
+const TASK_META: Record<
+  string,
+  { kind: 'vision' | 'chat'; subtitle: string; wired: boolean; wiredNote?: string }
+> = {
   vision_fallback: {
     kind: 'vision',
-    subtitle: '本地 ONNX 置信度不足时自动回退至云端视觉大模型',
+    subtitle: '本地 ONNX 置信度不足时自动回退至云端视觉大模型（已接入拍照识谱）',
+    wired: true,
   },
   coach_explain: {
     kind: 'chat',
     subtitle: '针对当前盘面与引擎变例生成自然语言教练讲解',
+    wired: false,
+    wiredNote: '预留场景 · 客户端 AI 教练当前为本地自配 Key / Ollama，服务端暂未开放云端代理',
   },
   game_summary: {
     kind: 'chat',
     subtitle: '对整盘对局的关键转折点、优劣手进行复盘总结',
+    wired: false,
+    wiredNote: '预留场景 · 服务端暂未开放云端复盘总结接口，开启开关暂不会影响客户端',
   },
 };
 
@@ -156,18 +165,63 @@ function formatBudgetYuan(fen: number): string {
 }
 
 function formatPricePer1m(inputFen: number, outputFen: number): string {
-  if (inputFen <= 0 && outputFen <= 0) return '未计价';
+  if (inputFen <= 0 && outputFen <= 0) return '套餐 / 不计价';
   return `入 ¥${fenToYuanText(inputFen)} · 出 ¥${fenToYuanText(outputFen)} / 1M`;
 }
 
-function getSuggestedModels(providerId: string | null, taskKey: string): ModelPreset[] {
+function getSuggestedModels(
+  providerId: string | null,
+  taskKey: string,
+  baseUrl?: string | null
+): ModelPreset[] {
   const kind = TASK_META[taskKey]?.kind ?? 'chat';
-  if (!providerId) return [];
-  const lower = providerId.toLowerCase();
-  const preset = PROVIDER_PRESETS.find((p) => lower === p.id || lower.includes(p.id));
+  if (!providerId && !baseUrl) return [];
+  const lowerId = (providerId ?? '').toLowerCase();
+  const lowerUrl = (baseUrl ?? '').toLowerCase();
+  const preset = PROVIDER_PRESETS.find((p) => {
+    if (lowerId && (lowerId === p.id || lowerId.includes(p.id))) return true;
+    if (lowerUrl) {
+      try {
+        const presetHost = new URL(p.baseUrl).hostname.toLowerCase();
+        return lowerUrl.includes(presetHost);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
   if (!preset) return [];
   const exact = preset.models.filter((m) => m.kind === kind);
   return exact.length > 0 ? exact : preset.models;
+}
+
+function generateProviderId(
+  presetId: string,
+  baseUrl: string,
+  existingIds: Set<string>
+): string {
+  let base = presetId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '');
+  if (!base) {
+    try {
+      const host = new URL(baseUrl).hostname.toLowerCase().replace(/^www\./, '');
+      const parts = host.split('.').filter(Boolean);
+      const picked =
+        parts.length >= 2 && (parts[0] === 'api' || parts[0] === 'open')
+          ? parts[1]
+          : parts[0] || 'provider';
+      base = picked.replace(/[^a-z0-9_-]+/g, '');
+    } catch {
+      base = '';
+    }
+  }
+  if (!base) base = 'provider';
+  base = base.slice(0, 36);
+  if (!existingIds.has(base)) return base;
+  for (let i = 2; i < 1000; i += 1) {
+    const candidate = `${base}_${i}`;
+    if (!existingIds.has(candidate)) return candidate;
+  }
+  return `${base}_${Date.now().toString(36)}`;
 }
 
 interface ProviderFormState {
@@ -368,21 +422,21 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
 
   const handleSaveProvider = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    const id = providerForm.id.trim().toLowerCase();
     const name = providerForm.name.trim();
     const baseUrl = providerForm.baseUrl.trim();
-    if (!id || !name || !baseUrl) {
-      notify('err', '请填写供应商 ID、显示名称与 Base URL');
-      return;
-    }
-    if (!/^[a-z0-9_-]{1,48}$/.test(id)) {
-      notify('err', '供应商 ID 仅允许小写字母、数字、下划线或短横线（1-48 字符）');
+    if (!name || !baseUrl) {
+      notify('err', '请填写显示名称与 Base URL');
       return;
     }
     if (!/^https?:\/\//i.test(baseUrl)) {
       notify('err', 'Base URL 必须以 https:// 或 http:// 开头');
       return;
     }
+    const existingIds = new Set((config?.providers ?? []).map((p) => p.id.toLowerCase()));
+    const id =
+      providerForm.mode === 'edit'
+        ? providerForm.id.trim().toLowerCase()
+        : generateProviderId(providerForm.id, baseUrl, existingIds);
     setSavingProvider(true);
     try {
       await upsertAiProvider(
@@ -816,6 +870,13 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
                         </p>
                       )}
 
+                      {taskMeta && !taskMeta.wired && taskMeta.wiredNote && (
+                        <div className="flex items-start gap-1.5 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--xq-text-muted)]">
+                          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--xq-celadon)]" />
+                          <span>{taskMeta.wiredNote}</span>
+                        </div>
+                      )}
+
                       {/* 主备模型摘要 */}
                       <div className="rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/70 p-2.5 space-y-2 text-xs">
                         <div className="flex items-center justify-between gap-2">
@@ -944,9 +1005,6 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
                             <span className="text-[13px] font-semibold text-[var(--xq-text-primary)] truncate">
                               {p.name}
                             </span>
-                            <code className="rounded bg-[var(--xq-bg-surface)] border border-[var(--xq-border)] px-1.5 py-0.5 font-mono-num text-[11px] text-[var(--xq-text-muted)]">
-                              {p.id}
-                            </code>
                             {!p.enabled && (
                               <span className="rounded-full border border-[var(--xq-amber)]/35 bg-[var(--xq-amber-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--xq-amber)]">
                                 已停用
@@ -1252,7 +1310,11 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
         open={providerDrawerOpen}
         onClose={() => !savingProvider && setProviderDrawerOpen(false)}
         title={providerForm.mode === 'create' ? '添加模型供应商' : `编辑供应商 · ${providerForm.name}`}
-        subtitle={providerForm.mode === 'edit' ? `ID: ${providerForm.id}` : '支持任何 OpenAI 兼容接口'}
+        subtitle={
+          providerForm.mode === 'edit'
+            ? '显示名称、接口地址与密钥均可随时修改'
+            : '支持任何 OpenAI 兼容接口，系统会自动分配唯一标识'
+        }
         widthClass="md:w-[500px]"
         footer={
           <div className="flex items-center justify-end gap-2">
@@ -1308,37 +1370,20 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-[var(--xq-text-secondary)]">
-                供应商 ID <span className="text-[var(--xq-crimson)]">*</span>
-              </span>
-              <input
-                className={`${INPUT_CLS} font-mono-num`}
-                placeholder="如 dashscope / deepseek"
-                disabled={providerForm.mode === 'edit'}
-                value={providerForm.id}
-                onChange={(e) => setProviderForm((p) => ({ ...p, id: e.target.value }))}
-              />
-              <span className="block text-[11px] text-[var(--xq-text-muted)]">
-                {providerForm.mode === 'edit'
-                  ? '已有供应商 ID 不可修改'
-                  : '仅支持小写字母、数字、下划线或短横线'}
-              </span>
-            </label>
-
-            <label className="space-y-1.5 block">
-              <span className="text-xs font-medium text-[var(--xq-text-secondary)]">
-                显示名称 <span className="text-[var(--xq-crimson)]">*</span>
-              </span>
-              <input
-                className={INPUT_CLS}
-                placeholder="如 阿里云百炼"
-                value={providerForm.name}
-                onChange={(e) => setProviderForm((p) => ({ ...p, name: e.target.value }))}
-              />
-            </label>
-          </div>
+          <label className="space-y-1.5 block">
+            <span className="text-xs font-medium text-[var(--xq-text-secondary)]">
+              显示名称 <span className="text-[var(--xq-crimson)]">*</span>
+            </span>
+            <input
+              className={INPUT_CLS}
+              placeholder="如 阿里云百炼（拍照识谱）"
+              value={providerForm.name}
+              onChange={(e) => setProviderForm((p) => ({ ...p, name: e.target.value }))}
+            />
+            <span className="block text-[11px] text-[var(--xq-text-muted)]">
+              仅用于后台辨识，可随时修改；同一平台可添加多个不同账号
+            </span>
+          </label>
 
           <label className="space-y-1.5 block">
             <span className="text-xs font-medium text-[var(--xq-text-secondary)]">
@@ -1524,7 +1569,14 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
 
               {/* 推荐模型快捷点选 */}
               {(() => {
-                const suggestions = getSuggestedModels(routeForm.providerId || null, routeForm.taskKey);
+                const selectedPrimary = routeForm.providerId
+                  ? providersById.get(routeForm.providerId)
+                  : null;
+                const suggestions = getSuggestedModels(
+                  routeForm.providerId || null,
+                  routeForm.taskKey,
+                  selectedPrimary?.baseUrl
+                );
                 if (suggestions.length === 0) return null;
                 return (
                   <div className="space-y-1.5">
@@ -1622,9 +1674,13 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
               </div>
 
               {(() => {
+                const selectedFallback = routeForm.fallbackProviderId
+                  ? providersById.get(routeForm.fallbackProviderId)
+                  : null;
                 const fbSuggestions = getSuggestedModels(
                   routeForm.fallbackProviderId || null,
-                  routeForm.taskKey
+                  routeForm.taskKey,
+                  selectedFallback?.baseUrl
                 );
                 if (fbSuggestions.length === 0) return null;
                 return (
@@ -1652,11 +1708,29 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
               })()}
             </div>
 
-            {/* 成本与日预算（按元录入） */}
+            {/* 成本估算与日预算（按元录入，均为选填） */}
             <div className="space-y-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-elevated)]/20 p-3.5">
-              <div className="text-xs font-semibold text-[var(--xq-text-primary)]">
-                预算熔断与计价（单位：元）
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-[var(--xq-text-primary)]">
+                  成本估算与日预算熔断（选填 · 单位：元）
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRouteForm((prev) =>
+                      prev
+                        ? { ...prev, inputPriceYuan: '0', outputPriceYuan: '0', dailyBudgetYuan: '0' }
+                        : prev
+                    )
+                  }
+                  className="rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-2 py-0.5 text-[11px] text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-accent)] transition-colors"
+                >
+                  套餐 / 包月（单价置 0）
+                </button>
               </div>
+              <p className="text-[11px] leading-relaxed text-[var(--xq-text-muted)]">
+                单价仅用于后台按 Token 估算参考成本与触发日预算熔断，不涉及真实扣费；若使用厂商包月或资源包套餐，单价保持 0 即可（仍正常统计调用量与 Token）。
+              </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="space-y-1.5 block">
                   <span className="text-xs text-[var(--xq-text-muted)]">日预算上限（元，0 不限）</span>
@@ -1674,7 +1748,7 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
                   />
                 </label>
                 <label className="space-y-1.5 block">
-                  <span className="text-xs text-[var(--xq-text-muted)]">输入单价（元 / 1M）</span>
+                  <span className="text-xs text-[var(--xq-text-muted)]">输入参考单价（元 / 1M）</span>
                   <input
                     type="number"
                     min={0}
@@ -1689,7 +1763,7 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
                   />
                 </label>
                 <label className="space-y-1.5 block">
-                  <span className="text-xs text-[var(--xq-text-muted)]">输出单价（元 / 1M）</span>
+                  <span className="text-xs text-[var(--xq-text-muted)]">输出参考单价（元 / 1M）</span>
                   <input
                     type="number"
                     min={0}
@@ -1704,6 +1778,14 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
                   />
                 </label>
               </div>
+              {yuanInputToFen(routeForm.dailyBudgetYuan) > 0 &&
+                yuanInputToFen(routeForm.inputPriceYuan) === 0 &&
+                yuanInputToFen(routeForm.outputPriceYuan) === 0 && (
+                  <div className="flex items-start gap-1.5 rounded-lg border border-[var(--xq-amber)]/35 bg-[var(--xq-amber-soft)] px-2.5 py-1.5 text-[11px] text-[var(--xq-amber)]">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>当前输入/输出单价均为 0，估算费用恒为 ¥0，日预算上限不会触发熔断。</span>
+                  </div>
+                )}
             </div>
 
             {/* 推理与触发参数 */}
