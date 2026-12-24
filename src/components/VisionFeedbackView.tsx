@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   ExternalLink,
   Eye,
@@ -11,6 +13,7 @@ import {
   RefreshCw,
   Send,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { AdminApiClient } from '../services/adminApi';
 import type {
@@ -60,6 +63,7 @@ const STATUS_META: Record<
 
 const SOURCE_LABELS: Record<string, string> = {
   link_calibrate: '连线校准',
+  link_live: '连线实时',
   recognize_image: '图片识局',
 };
 
@@ -95,7 +99,13 @@ export function VisionFeedbackView({
 
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [appFilter, setAppFilter] = useState<string>('');
+  const [appFilterInput, setAppFilterInput] = useState<string>('');
   const [page, setPage] = useState(0);
+
+  // Batch selection & actions
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchVersion, setBatchVersion] = useState<string>('');
+  const [batchUpdating, setBatchUpdating] = useState(false);
 
   // Detail drawer state
   const [selected, setSelected] = useState<VisionFeedbackItem | null>(null);
@@ -137,6 +147,20 @@ export function VisionFeedbackView({
       setLoading(false);
     }
   }, [api, statusFilter, appFilter, page]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (appFilterInput.trim() !== appFilter) {
+        setAppFilter(appFilterInput.trim());
+        setPage(0);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [appFilterInput, appFilter]);
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [statusFilter, appFilter, page]);
 
   useEffect(() => {
     void loadList();
@@ -212,22 +236,28 @@ export function VisionFeedbackView({
     if (exporting) return;
     setExporting(true);
     try {
+      const trimmedApp = appFilter.trim();
       const content = await api.exportVisionFeedbackNdjson({
         status: statusFilter === 'all' ? undefined : statusFilter,
+        appName: trimmedApp || undefined,
         limit: 2000,
       });
       const blob = new Blob([content], { type: 'application/x-ndjson;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       const day = new Date().toISOString().slice(0, 10);
+      const appSlug = trimmedApp
+        ? `-${trimmedApp.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '_').slice(0, 24)}`
+        : '';
       a.href = url;
-      a.download = `vision-feedback-${statusFilter}-${day}.ndjson`;
+      a.download = `vision-feedback-${statusFilter}${appSlug}-${day}.ndjson`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       const lineCount = content.trim() ? content.trim().split('\n').length : 0;
-      onNotify(`已导出 ${lineCount} 条识别反馈样本（NDJSON）`, 'success');
+      const scopeHint = trimmedApp ? `（应用：${trimmedApp}）` : '';
+      onNotify(`已导出 ${lineCount} 条识别反馈样本${scopeHint}（NDJSON）`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '导出失败', 'error');
     } finally {
@@ -269,6 +299,48 @@ export function VisionFeedbackView({
       setNotifying(false);
     }
   };
+
+  const handleBatchUpdate = async (status: VisionFeedbackStatus) => {
+    if (selectedIds.length === 0 || batchUpdating) return;
+    setBatchUpdating(true);
+    try {
+      const res = await api.batchUpdateVisionFeedback({
+        ids: selectedIds,
+        status,
+        fixedInModelVersion: status === 'fixed' && batchVersion.trim() ? batchVersion.trim() : undefined,
+      });
+      onNotify(
+        `已批量将 ${res.updatedCount} 条样本标记为「${STATUS_META[status].label}」`,
+        'success',
+      );
+      setSelectedIds([]);
+      await loadList();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '批量更新失败', 'error');
+    } finally {
+      setBatchUpdating(false);
+    }
+  };
+
+  const allPageSelected =
+    items.length > 0 && items.every((it) => selectedIds.includes(it.id));
+
+  const toggleSelectAllPage = () => {
+    if (allPageSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(items.map((it) => it.id));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const selectedIndex = selected ? items.findIndex((it) => it.id === selected.id) : -1;
+  const appStatsTotal = appStats.reduce((sum, st) => sum + st.count, 0);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const activeBoardFen =
@@ -450,6 +522,7 @@ export function VisionFeedbackView({
             type="button"
             onClick={() => {
               setAppFilter('');
+              setAppFilterInput('');
               setPage(0);
             }}
             className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
@@ -458,7 +531,7 @@ export function VisionFeedbackView({
                 : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
             }`}
           >
-            全部 ({total})
+            全部 ({appStatsTotal || total})
           </button>
           {appStats.map((st) => {
             const active = appFilter === st.appName;
@@ -467,7 +540,9 @@ export function VisionFeedbackView({
                 key={st.appName || '(未标注)'}
                 type="button"
                 onClick={() => {
-                  setAppFilter(active ? '' : st.appName);
+                  const nextApp = active ? '' : st.appName;
+                  setAppFilter(nextApp);
+                  setAppFilterInput(nextApp);
                   setPage(0);
                 }}
                 className={`rounded-md border px-2 py-0.5 text-[11px] font-mono-num transition-colors cursor-pointer ${
@@ -516,16 +591,29 @@ export function VisionFeedbackView({
         </div>
 
         <div className="flex items-center gap-2">
-          <input
-            type="text"
-            value={appFilter}
-            onChange={(e) => {
-              setAppFilter(e.target.value);
-              setPage(0);
-            }}
-            placeholder="按外部应用名过滤…"
-            className="w-40 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2.5 py-1 text-[12px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
-          />
+          <div className="relative">
+            <input
+              type="text"
+              value={appFilterInput}
+              onChange={(e) => setAppFilterInput(e.target.value)}
+              placeholder="按外部应用名过滤…"
+              className="w-44 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] pl-2.5 pr-7 py-1 text-[12px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+            />
+            {appFilterInput && (
+              <button
+                type="button"
+                aria-label="清空应用筛选"
+                onClick={() => {
+                  setAppFilterInput('');
+                  setAppFilter('');
+                  setPage(0);
+                }}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
           <span className="text-[11px] text-[var(--xq-text-muted)] font-mono-num">
             共 {total} 条
           </span>
@@ -538,12 +626,79 @@ export function VisionFeedbackView({
         </div>
       )}
 
+      {/* 批量操作条 */}
+      {selectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--xq-accent)]/40 bg-[var(--xq-accent)]/8 px-3.5 py-2.5 text-[12px]">
+          <span className="font-medium text-[var(--xq-text-primary)]">
+            已选择 <span className="font-mono-num text-[var(--xq-accent)]">{selectedIds.length}</span> 条样本
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={batchVersion}
+              onChange={(e) => setBatchVersion(e.target.value)}
+              placeholder="修复版本（如 v2.1）"
+              className="w-32 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-2 py-1 text-[11px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={batchUpdating}
+              onClick={() => void handleBatchUpdate('reviewed')}
+              className="rounded-md border border-[var(--xq-accent)]/40 bg-[var(--xq-bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--xq-accent)] hover:bg-[var(--xq-accent)]/12 cursor-pointer disabled:opacity-50"
+            >
+              标为已复核
+            </button>
+            <button
+              type="button"
+              disabled={batchUpdating}
+              onClick={() => void handleBatchUpdate('exported')}
+              className="rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] cursor-pointer disabled:opacity-50"
+            >
+              标为已导出
+            </button>
+            <button
+              type="button"
+              disabled={batchUpdating}
+              onClick={() => void handleBatchUpdate('fixed')}
+              className="rounded-md border border-[var(--xq-jade)]/40 bg-[var(--xq-bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--xq-jade)] hover:bg-[var(--xq-jade)]/12 cursor-pointer disabled:opacity-50"
+            >
+              标为已修复
+            </button>
+            <button
+              type="button"
+              disabled={batchUpdating}
+              onClick={() => void handleBatchUpdate('ignored')}
+              className="rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-2.5 py-1 text-[11px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] cursor-pointer disabled:opacity-50"
+            >
+              标为已忽略
+            </button>
+            <button
+              type="button"
+              disabled={batchUpdating}
+              onClick={() => setSelectedIds([])}
+              className="text-[11px] text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+            >
+              取消选择
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 样本列表 */}
       <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-[12px]">
             <thead>
               <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/60 text-[11px] text-[var(--xq-text-muted)]">
+                <th className="py-2.5 pl-3 pr-1 w-9">
+                  <input
+                    type="checkbox"
+                    aria-label="全选本页样本"
+                    checked={allPageSelected}
+                    onChange={toggleSelectAllPage}
+                    className="rounded border-[var(--xq-border)] cursor-pointer"
+                  />
+                </th>
                 <th className="py-2.5 px-3 font-medium">提交时间</th>
                 <th className="py-2.5 px-3 font-medium">外部应用 / 来源</th>
                 <th className="py-2.5 px-3 font-medium">置信度 / 纠错</th>
@@ -556,14 +711,14 @@ export function VisionFeedbackView({
             <tbody className="divide-y divide-[var(--xq-border)]">
               {loading && items.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-[var(--xq-text-muted)]">
+                  <td colSpan={8} className="py-10 text-center text-[var(--xq-text-muted)]">
                     <Loader2 className="h-4 w-4 animate-spin inline mr-1.5" />
                     正在加载样本列表…
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-[var(--xq-text-muted)]">
+                  <td colSpan={8} className="py-10 text-center text-[var(--xq-text-muted)]">
                     暂无符合条件的识别反馈样本
                   </td>
                 </tr>
@@ -583,6 +738,18 @@ export function VisionFeedbackView({
                           : 'hover:bg-[var(--xq-bg-canvas)]/60'
                       }`}
                     >
+                      <td
+                        className="py-2.5 pl-3 pr-1 w-9"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`选择样本 ${item.id.slice(0, 8)}`}
+                          checked={selectedIds.includes(item.id)}
+                          onChange={() => toggleSelectOne(item.id)}
+                          className="rounded border-[var(--xq-border)] cursor-pointer"
+                        />
+                      </td>
                       <td className="py-2.5 px-3 font-mono-num text-[var(--xq-text-secondary)] whitespace-nowrap">
                         <div>{formatTime(item.createdAt)}</div>
                         <div className="text-[10px] text-[var(--xq-text-muted)]">
@@ -724,6 +891,32 @@ export function VisionFeedbackView({
                 <ExternalLink className="h-3.5 w-3.5" />
               </button>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="上一条样本"
+                  disabled={selectedIndex <= 0}
+                  onClick={() => {
+                    if (selectedIndex > 0) openDetail(items[selectedIndex - 1]);
+                  }}
+                  className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--xq-border)] px-2.5 py-1.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] cursor-pointer disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <span>上一条</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="下一条样本"
+                  disabled={selectedIndex < 0 || selectedIndex >= items.length - 1}
+                  onClick={() => {
+                    if (selectedIndex >= 0 && selectedIndex < items.length - 1) {
+                      openDetail(items[selectedIndex + 1]);
+                    }
+                  }}
+                  className="inline-flex items-center gap-0.5 rounded-lg border border-[var(--xq-border)] px-2.5 py-1.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] cursor-pointer disabled:opacity-40"
+                >
+                  <span>下一条</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => setSelected(null)}

@@ -181,11 +181,20 @@ export interface AdminApiClient {
     offset?: number;
   }): Promise<VisionFeedbackListResponse>;
   updateVisionFeedback(id: string, payload: UpdateVisionFeedbackPayload): Promise<void>;
+  batchUpdateVisionFeedback(payload: {
+    ids: string[];
+    status?: string;
+    fixedInModelVersion?: string;
+  }): Promise<{ ok: boolean; updatedCount: number }>;
   notifyVisionFeedback(
     payload: NotifyVisionFeedbackPayload,
   ): Promise<NotifyVisionFeedbackResponse>;
   getVisionFeedbackImageDataUrl(id: string): Promise<string>;
-  exportVisionFeedbackNdjson(params?: { status?: string; limit?: number }): Promise<string>;
+  exportVisionFeedbackNdjson(params?: {
+    status?: string;
+    appName?: string;
+    limit?: number;
+  }): Promise<string>;
 }
 
 const SESSION_KEY = 'xqx_admin_session_v1';
@@ -762,6 +771,20 @@ export class LiveAdminApiClient implements AdminApiClient {
     });
   }
 
+  batchUpdateVisionFeedback(payload: {
+    ids: string[];
+    status?: string;
+    fixedInModelVersion?: string;
+  }) {
+    return this.request<{ ok: boolean; updatedCount: number }>(
+      '/v1/admin/vision/feedback/batch-update',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
   notifyVisionFeedback(payload: NotifyVisionFeedbackPayload) {
     return this.request<NotifyVisionFeedbackResponse>('/v1/admin/vision/feedback/notify', {
       method: 'POST',
@@ -796,10 +819,12 @@ export class LiveAdminApiClient implements AdminApiClient {
 
   async exportVisionFeedbackNdjson(params?: {
     status?: string;
+    appName?: string;
     limit?: number;
   }): Promise<string> {
     const qs = new URLSearchParams();
     if (params?.status) qs.set('status', params.status);
+    if (params?.appName?.trim()) qs.set('appName', params.appName.trim());
     if (params?.limit != null) qs.set('limit', String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     const headers: Record<string, string> = {};
