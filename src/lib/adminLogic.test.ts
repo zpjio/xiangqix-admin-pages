@@ -9,6 +9,7 @@ import {
   filterAuditLogs,
   generateRedeemCodeString,
   getHardDeleteConfirmToken,
+  getRedeemCodeStatus,
   normalizeRedeemCode,
 } from './adminLogic';
 import type { AuditLogEntry, RedeemCodeRecord } from '../types/admin';
@@ -341,3 +342,22 @@ test('getTodayIsoUtc8 and addDaysToIsoDate handle UTC midnight and leap-year bou
 
 
 
+
+test('getRedeemCodeStatus prioritizes revoked > exhausted > expired > active', () => {
+  const now = 1_700_000_000_000;
+  const base: RedeemCodeRecord = {
+    id: 'c1',
+    batch: 'test',
+    planCode: 'member',
+    durationDays: 30,
+    usedCount: 0,
+    maxUses: 1,
+    expiresAt: now + 10_000,
+    revokedAt: null,
+    createdAt: now - 10_000,
+  };
+  assert.equal(getRedeemCodeStatus(base, now), 'active');
+  assert.equal(getRedeemCodeStatus({ ...base, expiresAt: now - 1 }, now), 'expired');
+  assert.equal(getRedeemCodeStatus({ ...base, usedCount: 1 }, now), 'exhausted');
+  assert.equal(getRedeemCodeStatus({ ...base, revokedAt: now - 5 }, now), 'revoked');
+});

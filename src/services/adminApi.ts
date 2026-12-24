@@ -28,8 +28,12 @@ import type {
   PackStatus,
   PlanCode,
   PuzzlePoolItem,
+  BatchRedeemCodesActionPayload,
+  BatchRedeemCodesActionResponse,
+  RedeemCodeStatusFilter,
   RedeemCodesListResponse,
   RedeemSimulateResponse,
+  RevokeRedeemCodeResponse,
   SyncEntityType,
   SyncRecordDetail,
   SyncRecordSummary,
@@ -60,7 +64,17 @@ export interface AdminApiClient {
   revokeEntitlement(userId: string, entitlementId: string): Promise<void>;
   kickSession(userId: string, sessionId: string): Promise<void>;
   generateRedeemCodes(payload: GenerateCodesPayload): Promise<GenerateCodesResponse>;
-  getRedeemCodes(params: { batch?: string }): Promise<RedeemCodesListResponse>;
+  getRedeemCodes(params: {
+    batch?: string;
+    status?: RedeemCodeStatusFilter;
+    limit?: number;
+    offset?: number;
+  }): Promise<RedeemCodesListResponse>;
+  revokeRedeemCode(codeId: string): Promise<RevokeRedeemCodeResponse>;
+  deleteRedeemCode(codeId: string): Promise<void>;
+  batchActionRedeemCodes(
+    payload: BatchRedeemCodesActionPayload,
+  ): Promise<BatchRedeemCodesActionResponse>;
   simulateRedeem(params: {
     code: string;
     clientBearerToken?: string;
@@ -292,11 +306,39 @@ export class LiveAdminApiClient implements AdminApiClient {
     });
   }
 
-  getRedeemCodes(params: { batch?: string }) {
+  getRedeemCodes(params: {
+    batch?: string;
+    status?: RedeemCodeStatusFilter;
+    limit?: number;
+    offset?: number;
+  }) {
     const sp = new URLSearchParams();
     if (params.batch) sp.set('batch', params.batch);
+    if (params.status && params.status !== 'all') sp.set('status', params.status);
+    if (params.limit) sp.set('limit', String(params.limit));
+    if (params.offset) sp.set('offset', String(params.offset));
     const qs = sp.toString();
     return this.request<RedeemCodesListResponse>(`/v1/admin/redeem-codes${qs ? `?${qs}` : ''}`);
+  }
+
+  revokeRedeemCode(codeId: string) {
+    return this.request<RevokeRedeemCodeResponse>(
+      `/v1/admin/redeem-codes/${encodeURIComponent(codeId)}/revoke`,
+      { method: 'POST' },
+    );
+  }
+
+  async deleteRedeemCode(codeId: string) {
+    await this.request(`/v1/admin/redeem-codes/${encodeURIComponent(codeId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  batchActionRedeemCodes(payload: BatchRedeemCodesActionPayload) {
+    return this.request<BatchRedeemCodesActionResponse>('/v1/admin/redeem-codes/batch-action', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 
   async simulateRedeem(params: { code: string; clientBearerToken?: string }) {
@@ -310,17 +352,19 @@ export class LiveAdminApiClient implements AdminApiClient {
       headers: { Authorization: `Bearer ${token}` },
       body: JSON.stringify({ code: normalized }),
     });
-    const hash = await sha256Hex(normalized);
+    // Backend hashes code with whitespace and hyphens stripped before SHA-256.
+    const canonicalForHash = normalized.replace(/[\s\-－–—]+/g, '').toUpperCase();
+    const hash = await sha256Hex(canonicalForHash);
+    const rawExpires = res.expiresAt ?? res.planExpiresAt ?? res.newExpiresAt ?? null;
     return {
-      ok: true,
-      userId: String(res.userId || 'live-user'),
-      nickname: String(res.nickname || '已认证客户端用户'),
-      batch: String(res.batch || 'live'),
-      codeId: String(res.codeId || 'redeemed'),
-      durationDays: Number(res.durationDays || 0),
-      previousExpiresAt: (res.previousExpiresAt as number | null) ?? null,
-      newExpiresAt: Number(res.planExpiresAt || res.newExpiresAt || Date.now()),
+      ok: Boolean(res.redeemed ?? true),
+      planCode: String(res.planCode || 'member'),
+      newExpiresAt: typeof rawExpires === 'number' ? rawExpires : null,
       codeHashPreview: hash.slice(0, 16),
+      userId: typeof res.userId === 'string' ? res.userId : undefined,
+      nickname: typeof res.nickname === 'string' ? res.nickname : undefined,
+      batch: typeof res.batch === 'string' ? res.batch : undefined,
+      durationDays: typeof res.durationDays === 'number' ? res.durationDays : undefined,
     };
   }
 

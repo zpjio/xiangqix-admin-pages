@@ -255,6 +255,16 @@ export interface UserDetailResponse {
   sessions: UserSession[];
 }
 
+export type RedeemCodeStatusFilter =
+  | 'all'
+  | 'active'
+  | 'unused'
+  | 'exhausted'
+  | 'expired'
+  | 'revoked';
+
+export type RedeemCodeDerivedStatus = 'active' | 'exhausted' | 'expired' | 'revoked';
+
 export interface RedeemCodeRecord {
   id: string;
   batch: string;
@@ -263,6 +273,7 @@ export interface RedeemCodeRecord {
   usedCount: number;
   maxUses: number;
   expiresAt: number | null;
+  revokedAt?: number | null;
   createdAt: number;
   codeHash?: string;
 }
@@ -272,14 +283,34 @@ export interface RedemptionRecord {
   userId: string;
   nickname: string;
   batch: string;
+  planCode?: PlanCode | string;
   codeId: string;
   redeemedAt: number;
   durationDays?: number;
 }
 
 export interface RedeemCodesListResponse {
+  total?: number;
   codes: RedeemCodeRecord[];
   redemptions: RedemptionRecord[];
+  batches?: BatchSummary[];
+}
+
+export interface RevokeRedeemCodeResponse {
+  id: string;
+  revokedAt: number;
+}
+
+export interface BatchRedeemCodesActionPayload {
+  action: 'revoke' | 'delete';
+  batch?: string;
+  codeIds?: string[];
+}
+
+export interface BatchRedeemCodesActionResponse {
+  action: 'revoke' | 'delete' | string;
+  affected: number;
+  skipped: number;
 }
 
 export interface GenerateCodesPayload {
@@ -293,6 +324,7 @@ export interface GenerateCodesPayload {
 
 export interface GenerateCodesResponse {
   batch: string;
+  planCode?: PlanCode | string;
   codes: string[];
   durationDays: number;
   maxUses: number;
@@ -301,14 +333,13 @@ export interface GenerateCodesResponse {
 
 export interface RedeemSimulateResponse {
   ok: boolean;
-  userId: string;
-  nickname: string;
-  batch: string;
-  codeId: string;
-  durationDays: number;
-  previousExpiresAt: number | null;
-  newExpiresAt: number;
+  planCode: string;
+  newExpiresAt: number | null;
   codeHashPreview: string;
+  userId?: string;
+  nickname?: string;
+  batch?: string;
+  durationDays?: number;
 }
 
 export interface SyncRecordSummary {
@@ -511,9 +542,14 @@ export interface ToastItem {
 
 export interface BatchSummary {
   batch: string;
+  planCode?: PlanCode | string;
   codeCount: number;
+  unusedCount?: number;
+  revokedCount?: number;
+  expiredCount?: number;
   totalUsed: number;
   totalCapacity: number;
+  activeCapacity?: number;
   ratePercent: number;
   durationDays: number;
   latestCreatedAt: number;

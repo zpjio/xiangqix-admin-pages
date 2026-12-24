@@ -9,6 +9,7 @@ import type {
   PuzzleDifficulty,
   PuzzlePoolItem,
   PuzzleSideToMove,
+  RedeemCodeDerivedStatus,
   RedeemCodeRecord,
 } from '../types/admin';
 
@@ -72,31 +73,59 @@ export function generateRedeemCodeString(rng: () => number = Math.random): strin
 }
 
 /**
+ * Derives display/operational status of a redeem code record.
+ */
+export function getRedeemCodeStatus(
+  code: RedeemCodeRecord,
+  now: number = Date.now(),
+): RedeemCodeDerivedStatus {
+  if (code.revokedAt) return 'revoked';
+  if (code.usedCount >= code.maxUses) return 'exhausted';
+  if (code.expiresAt !== null && code.expiresAt <= now) return 'expired';
+  return 'active';
+}
+
+/**
  * Aggregates flat redeem code records by batch with usage totals and completion rate.
  */
-export function aggregateCodeBatches(codes: RedeemCodeRecord[]): BatchSummary[] {
+export function aggregateCodeBatches(
+  codes: RedeemCodeRecord[],
+  now: number = Date.now(),
+): BatchSummary[] {
   const map = new Map<string, BatchSummary>();
   for (const c of codes) {
+    const status = getRedeemCodeStatus(c, now);
+    const activeCap = c.revokedAt ? c.usedCount : c.maxUses;
+    const isUnused = c.usedCount === 0 ? 1 : 0;
+    const isRevoked = status === 'revoked' ? 1 : 0;
+    const isExpired = status === 'expired' ? 1 : 0;
     const existing = map.get(c.batch);
     if (!existing) {
       map.set(c.batch, {
         batch: c.batch,
+        planCode: c.planCode,
         codeCount: 1,
+        unusedCount: isUnused,
+        revokedCount: isRevoked,
+        expiredCount: isExpired,
         totalUsed: c.usedCount,
         totalCapacity: c.maxUses,
-        ratePercent: c.maxUses > 0 ? Math.round((c.usedCount / c.maxUses) * 1000) / 10 : 0,
+        activeCapacity: activeCap,
+        ratePercent: activeCap > 0 ? Math.round((c.usedCount / activeCap) * 1000) / 10 : 0,
         durationDays: c.durationDays,
         latestCreatedAt: c.createdAt,
         expiresAt: c.expiresAt,
       });
     } else {
       existing.codeCount += 1;
+      existing.unusedCount = (existing.unusedCount ?? 0) + isUnused;
+      existing.revokedCount = (existing.revokedCount ?? 0) + isRevoked;
+      existing.expiredCount = (existing.expiredCount ?? 0) + isExpired;
       existing.totalUsed += c.usedCount;
       existing.totalCapacity += c.maxUses;
-      existing.ratePercent =
-        existing.totalCapacity > 0
-          ? Math.round((existing.totalUsed / existing.totalCapacity) * 1000) / 10
-          : 0;
+      existing.activeCapacity = (existing.activeCapacity ?? 0) + activeCap;
+      const denom = existing.activeCapacity || 0;
+      existing.ratePercent = denom > 0 ? Math.round((existing.totalUsed / denom) * 1000) / 10 : 0;
       if (c.createdAt > existing.latestCreatedAt) {
         existing.latestCreatedAt = c.createdAt;
       }
