@@ -200,6 +200,16 @@ export interface OverviewResponse {
   activeUsers: number;
   bannedUsers: number;
   activeMembers: number;
+  yearlyMembers?: number;
+  lifetimeMembers?: number;
+  expiringSoonMembers?: number;
+  paidOrdersCount?: number;
+  paidAmountCents?: number;
+  paidAmount7dCents?: number;
+  awaitingApprovalOrders?: number;
+  pendingCommissionsCount?: number;
+  pendingCommissionsCents?: number;
+  recentAnomalies24h?: number;
   activeSessions: number;
   sessionBreakdown?: {
     desktop: number;
@@ -588,10 +598,18 @@ export type AuditCategory =
   | 'all'
   | 'auth'
   | 'entitlement'
+  | 'billing'
   | 'risk'
   | 'redeem'
-  | 'sync'
-  | 'content';
+  | 'messages'
+  | 'content'
+  | 'sync';
+
+export interface AuditLogsListResponse {
+  total?: number;
+  anomalyCount?: number;
+  logs: AuditLogEntry[];
+}
 
 export interface ToastItem {
   id: string;

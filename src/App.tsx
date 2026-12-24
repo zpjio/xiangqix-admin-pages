@@ -8,7 +8,7 @@ import { ContentHubView } from './components/ContentHubView';
 import { DownloadStatsView } from './components/DownloadStatsView';
 import { LoginGate } from './components/LoginGate';
 import { MessagesAdminView } from './components/MessagesAdminView';
-import { OverviewView } from './components/OverviewView';
+import { OverviewView, type OverviewNavContext } from './components/OverviewView';
 import { RedeemCodesView } from './components/RedeemCodesView';
 import { SyncRecordsView } from './components/SyncRecordsView';
 import { ToastStack } from './components/ToastStack';
@@ -68,6 +68,14 @@ export default function App() {
   const [externalOpenUserId, setExternalOpenUserId] = useState<string | null>(null);
   const [pendingSyncUserFilter, setPendingSyncUserFilter] = useState<string>('');
   const [pendingAuditAnomalies, setPendingAuditAnomalies] = useState<boolean>(false);
+  const [pendingAuditQuery, setPendingAuditQuery] = useState<string>('');
+  const [pendingOrderSubTab, setPendingOrderSubTab] = useState<'orders' | 'skus' | undefined>(
+    undefined,
+  );
+  const [pendingOrderStatus, setPendingOrderStatus] = useState<string | undefined>(undefined);
+  const [pendingCommercialSubTab, setPendingCommercialSubTab] = useState<
+    'plans' | 'coupons' | 'affiliates' | 'reminders' | undefined
+  >(undefined);
 
   // Toast notifications with timer cleanup
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -182,15 +190,25 @@ export default function App() {
     pushToast('已安全退出管理会话', 'info');
   };
 
-  const handleNavigateFromOverview = (
-    tab: AdminTab,
-    ctx?: { userStatus?: string; userPlan?: string; anomaliesOnly?: boolean },
-  ) => {
+  const handleNavigateFromOverview = (tab: AdminTab, ctx?: OverviewNavContext) => {
     if (ctx?.userStatus !== undefined) setPendingUserStatusFilter(ctx.userStatus);
     if (ctx?.userPlan !== undefined) setPendingUserPlanFilter(ctx.userPlan);
+    if (ctx?.orderSubTab !== undefined) setPendingOrderSubTab(ctx.orderSubTab);
+    if (ctx?.orderStatus !== undefined) setPendingOrderStatus(ctx.orderStatus);
+    if (ctx?.commercialSubTab !== undefined) setPendingCommercialSubTab(ctx.commercialSubTab);
     if (ctx?.anomaliesOnly) setPendingAuditAnomalies(true);
+    if (ctx?.auditQuery !== undefined) setPendingAuditQuery(ctx.auditQuery);
     setActiveTab(tab);
   };
+
+  const handleClearInitialOrderFilters = useCallback(() => {
+    setPendingOrderSubTab(undefined);
+    setPendingOrderStatus(undefined);
+  }, []);
+
+  const handleClearInitialCommercialSubTab = useCallback(() => {
+    setPendingCommercialSubTab(undefined);
+  }, []);
 
   const handleClearInitialUserFilters = useCallback(() => {
     setPendingUserStatusFilter(undefined);
@@ -241,6 +259,7 @@ export default function App() {
             error={overviewError}
             onRetry={loadOverviewBundle}
             onNavigateTab={handleNavigateFromOverview}
+            onInspectUser={handleInspectUserFromAnywhere}
           />
         )}
 
@@ -263,6 +282,9 @@ export default function App() {
           <BillingOrdersView
             api={api}
             refreshSignal={refreshSignal}
+            initialSubTab={pendingOrderSubTab}
+            initialStatusFilter={pendingOrderStatus}
+            onClearInitialFilters={handleClearInitialOrderFilters}
             onInspectUser={handleInspectUserFromAnywhere}
             onNotify={pushToast}
           />
@@ -272,6 +294,8 @@ export default function App() {
           <CommercializationConfigPanel
             apiBase=""
             token={getStoredSessionToken()}
+            initialSubTab={pendingCommercialSubTab}
+            onClearInitialSubTab={handleClearInitialCommercialSubTab}
             onNotify={pushToast}
           />
         )}
@@ -343,7 +367,10 @@ export default function App() {
             refreshSignal={refreshSignal}
             initialAnomaliesOnly={pendingAuditAnomalies}
             onClearInitialAnomalies={() => setPendingAuditAnomalies(false)}
+            initialQuery={pendingAuditQuery}
+            onClearInitialQuery={() => setPendingAuditQuery('')}
             onInspectUser={handleInspectUserFromAnywhere}
+            onNotify={pushToast}
           />
         )}
       </AdminShell>

@@ -6,6 +6,7 @@ import {
   buildCodesCsv,
   calculateAdminGrantPreview,
   calculateEntitlementExtension,
+  classifyAuditCategory,
   classifyAuditRisk,
   filterAuditLogs,
   generateRedeemCodeString,
@@ -386,4 +387,21 @@ test('calculateAdminGrantPreview guards lifetime members and computes upgrade ca
   assert.equal(upgrade.mode, 'upgrade_carryover');
   assert.equal(upgrade.carryoverDays, 10);
   assert.equal(upgrade.endsAt, now + 375 * dayMs);
+});
+
+test('classifyAuditCategory routes billing, messages, content, auth, risk, redeem, entitlement, and sync accurately', () => {
+  assert.equal(classifyAuditCategory('admin.login_failed'), 'auth');
+  assert.equal(classifyAuditCategory('entitlement.granted'), 'entitlement');
+  assert.equal(classifyAuditCategory('billing.sku_updated'), 'billing');
+  assert.equal(classifyAuditCategory('billing.coupon_created'), 'billing');
+  assert.equal(classifyAuditCategory('plans.updated'), 'billing');
+  assert.equal(classifyAuditCategory('affiliates.commission_updated'), 'billing');
+  assert.equal(classifyAuditCategory('credits.adjusted'), 'billing');
+  assert.equal(classifyAuditCategory('user.banned'), 'risk');
+  assert.equal(classifyAuditCategory('session.kicked'), 'risk');
+  assert.equal(classifyAuditCategory('redeem_code.revoked'), 'redeem');
+  assert.equal(classifyAuditCategory('messages.campaign_created'), 'messages');
+  assert.equal(classifyAuditCategory('messages.expiry_reminders_run'), 'messages');
+  assert.equal(classifyAuditCategory('content.pack_created'), 'content');
+  assert.equal(classifyAuditCategory('sync.hard_deleted'), 'sync');
 });

@@ -276,11 +276,31 @@ export function classifyAuditCategory(action: string): Exclude<AuditCategory, 'a
   if (a.includes('entitlement') || a.includes('member')) {
     return 'entitlement';
   }
+  if (
+    a.startsWith('billing.') ||
+    a.startsWith('plans.') ||
+    a.startsWith('affiliates.') ||
+    a.startsWith('credits.') ||
+    a.includes('coupon') ||
+    a.includes('sku') ||
+    a.includes('order') ||
+    a.includes('commission')
+  ) {
+    return 'billing';
+  }
   if (a.includes('ban') || a.includes('unban') || a.includes('session') || a.includes('kick')) {
     return 'risk';
   }
   if (a.includes('redeem') || a.includes('code')) {
     return 'redeem';
+  }
+  if (
+    a.startsWith('messages.') ||
+    a.includes('campaign') ||
+    a.includes('reminder') ||
+    a.includes('direct_sent')
+  ) {
+    return 'messages';
   }
   if (
     a.includes('content') ||

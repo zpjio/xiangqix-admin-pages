@@ -1,7 +1,17 @@
-import { ArrowRight } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Receipt, ShieldAlert, Wallet } from 'lucide-react';
 import { classifyAuditRisk } from '../lib/adminLogic';
-import { formatBytes, formatDateTime } from '../lib/format';
+import { formatBytes, formatDateTime, truncateId } from '../lib/format';
 import type { AdminTab, AuditLogEntry, OverviewResponse } from '../types/admin';
+
+export interface OverviewNavContext {
+  userStatus?: string;
+  userPlan?: string;
+  orderSubTab?: 'orders' | 'skus';
+  orderStatus?: string;
+  commercialSubTab?: 'plans' | 'coupons' | 'affiliates' | 'reminders';
+  anomaliesOnly?: boolean;
+  auditQuery?: string;
+}
 
 interface OverviewViewProps {
   overview: OverviewResponse | null;
@@ -9,10 +19,15 @@ interface OverviewViewProps {
   loading: boolean;
   error: string | null;
   onRetry: () => void;
-  onNavigateTab: (
-    tab: AdminTab,
-    context?: { userStatus?: string; userPlan?: string; anomaliesOnly?: boolean },
-  ) => void;
+  onNavigateTab: (tab: AdminTab, context?: OverviewNavContext) => void;
+  onInspectUser: (userId: string) => void;
+}
+
+function formatYuanFromCents(cents: number): string {
+  return `¥${(cents / 100).toLocaleString('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 export function OverviewView({
@@ -22,6 +37,7 @@ export function OverviewView({
   error,
   onRetry,
   onNavigateTab,
+  onInspectUser,
 }: OverviewViewProps) {
   if (error) {
     return (
@@ -30,7 +46,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={onRetry}
-          className="mt-4 min-h-[40px] rounded-lg bg-[var(--xq-accent-bg)] px-4 py-2 text-[13px] font-semibold text-[var(--xq-accent-fg)]"
+          className="mt-4 min-h-[40px] rounded-lg bg-[var(--xq-accent-bg)] px-4 py-2 text-[13px] font-semibold text-[var(--xq-accent-fg)] cursor-pointer"
         >
           重新加载总览
         </button>
@@ -72,11 +88,73 @@ export function OverviewView({
       ? Math.round(overview.totalSyncStorageBytes / overview.totalSyncedGames)
       : 0;
 
+  const yearlyMembers = overview.yearlyMembers ?? 0;
+  const lifetimeMembers = overview.lifetimeMembers ?? 0;
+  const expiringSoonMembers = overview.expiringSoonMembers ?? 0;
+  const paidOrdersCount = overview.paidOrdersCount ?? 0;
+  const paidAmountCents = overview.paidAmountCents ?? 0;
+  const paidAmount7dCents = overview.paidAmount7dCents ?? 0;
+  const awaitingApprovalOrders = overview.awaitingApprovalOrders ?? 0;
+  const pendingCommissionsCount = overview.pendingCommissionsCount ?? 0;
+  const pendingCommissionsCents = overview.pendingCommissionsCents ?? 0;
+  const recentAnomalies24h = overview.recentAnomalies24h ?? 0;
+
+  const memberBreakdownSubtitle =
+    overview.yearlyMembers !== undefined || overview.expiringSoonMembers !== undefined
+      ? `年卡/终身 ${yearlyMembers} · 终身 ${lifetimeMembers} · 7天内到期 ${expiringSoonMembers}`
+      : '点击查看全部有效会员明细';
+
   const onlineBreakdownSubtitle = overview.onlineBreakdown15m
     ? `近15分 桌面 ${overview.onlineBreakdown15m.desktop} · 小程序 ${overview.onlineBreakdown15m.weapp} · H5 ${overview.onlineBreakdown15m.h5} / 有效会话 ${overview.activeSessions.toLocaleString()}`
     : overview.sessionBreakdown
       ? `有效会话 ${overview.activeSessions.toLocaleString()} · 桌面 ${overview.sessionBreakdown.desktop} · 小程序 ${overview.sessionBreakdown.weapp} · H5 ${overview.sessionBreakdown.h5}`
       : `有效会话 ${overview.activeSessions.toLocaleString()}`;
+
+  const urgentItems: {
+    id: string;
+    label: string;
+    detail: string;
+    tone: 'crimson' | 'amber' | 'celadon';
+    onClick: () => void;
+  }[] = [];
+
+  if (awaitingApprovalOrders > 0) {
+    urgentItems.push({
+      id: 'orders',
+      label: `${awaitingApprovalOrders} 笔订单待核销`,
+      detail: '立即审核',
+      tone: 'celadon',
+      onClick: () =>
+        onNavigateTab('orders', { orderSubTab: 'orders', orderStatus: 'awaiting_approval' }),
+    });
+  }
+  if (pendingCommissionsCount > 0) {
+    urgentItems.push({
+      id: 'commissions',
+      label: `${pendingCommissionsCount} 笔推广佣金待结算（${formatYuanFromCents(pendingCommissionsCents)}）`,
+      detail: '去结算',
+      tone: 'amber',
+      onClick: () => onNavigateTab('commercialization', { commercialSubTab: 'affiliates' }),
+    });
+  }
+  if (expiringSoonMembers > 0) {
+    urgentItems.push({
+      id: 'expiring',
+      label: `${expiringSoonMembers} 位会员 7 天内到期`,
+      detail: '查看名单',
+      tone: 'amber',
+      onClick: () => onNavigateTab('users', { userPlan: 'expiring_soon', userStatus: '' }),
+    });
+  }
+  if (recentAnomalies24h > 0) {
+    urgentItems.push({
+      id: 'anomalies',
+      label: `近 24h 产生 ${recentAnomalies24h} 次安全异常拦截`,
+      detail: '排查日志',
+      tone: 'crimson',
+      onClick: () => onNavigateTab('audit', { anomaliesOnly: true }),
+    });
+  }
 
   const flags: { label: string; keyName: string; enabled: boolean; activeText: string; offText: string }[] = [
     {
@@ -140,18 +218,71 @@ export function OverviewView({
   const keyEvents = recentLogs
     .filter((l) => classifyAuditRisk(l.action) !== 'normal')
     .concat(recentLogs.filter((l) => classifyAuditRisk(l.action) === 'normal'))
-    .slice(0, 5);
+    .slice(0, 6);
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* 6-Card Responsive KPI Strip */}
+      {/* Operational Action / Alert Strip */}
+      {urgentItems.length > 0 ? (
+        <section
+          aria-label="运维待办提醒"
+          className="rounded-xl border border-[var(--xq-amber)]/35 bg-[var(--xq-amber-soft)]/50 p-3.5 sm:p-4"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--xq-amber)] shrink-0 mr-1">
+              <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+              <span>当前待办</span>
+            </span>
+            {urgentItems.map((item) => {
+              const cls =
+                item.tone === 'crimson'
+                  ? 'border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)]'
+                  : item.tone === 'celadon'
+                    ? 'border-[var(--xq-celadon)]/40 bg-[var(--xq-celadon-soft)] text-[var(--xq-celadon)]'
+                    : 'border-[var(--xq-amber)]/40 bg-[var(--xq-bg-surface)] text-[var(--xq-text-primary)]';
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={item.onClick}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium hover:brightness-105 transition-all cursor-pointer ${cls}`}
+                >
+                  <span>{item.label}</span>
+                  <span className="inline-flex items-center gap-0.5 font-semibold underline decoration-dotted">
+                    {item.detail}
+                    <ArrowRight className="h-3 w-3" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--xq-jade)]/25 bg-[var(--xq-jade-soft)]/35 px-4 py-2.5 text-[12px] text-[var(--xq-jade)]">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>暂无紧急待核销订单、待结算佣金或近 24 小时安全异常</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('orders', { orderSubTab: 'orders' })}
+            className="inline-flex items-center gap-1 font-medium hover:underline whitespace-nowrap cursor-pointer"
+          >
+            <span>查看订单</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Core KPI Strip */}
       <section aria-label="核心运行指标">
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+          {/* 1. Users */}
           <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors flex flex-col justify-between">
             <button
               type="button"
               onClick={() => onNavigateTab('users', { userStatus: '', userPlan: '' })}
-              className="text-left w-full"
+              className="text-left w-full cursor-pointer"
             >
               <div className="text-[12px] text-[var(--xq-text-muted)]">注册总用户</div>
               <div className="mt-1.5 font-mono-num text-2xl sm:text-[26px] font-semibold tracking-tight text-[var(--xq-text-primary)]">
@@ -162,7 +293,7 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => onNavigateTab('users', { userStatus: 'active', userPlan: '' })}
-                className="text-[var(--xq-jade)] hover:underline"
+                className="text-[var(--xq-jade)] hover:underline cursor-pointer"
               >
                 正常 {overview.activeUsers}
               </button>
@@ -170,7 +301,7 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => onNavigateTab('users', { userStatus: 'banned', userPlan: '' })}
-                className={`hover:underline ${
+                className={`hover:underline cursor-pointer ${
                   overview.bannedUsers > 0
                     ? 'text-[var(--xq-crimson)]'
                     : 'text-[var(--xq-text-muted)]'
@@ -181,10 +312,11 @@ export function OverviewView({
             </div>
           </div>
 
+          {/* 2. Active Members */}
           <button
             type="button"
             onClick={() => onNavigateTab('users', { userPlan: 'member', userStatus: '' })}
-            className="text-left rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors"
+            className="text-left rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors cursor-pointer"
           >
             <div className="text-[12px] text-[var(--xq-text-muted)]">当前有效会员</div>
             <div className="mt-1.5 flex items-baseline gap-2">
@@ -195,11 +327,75 @@ export function OverviewView({
                 {memberRate}%
               </span>
             </div>
-            <div className="mt-2 text-[12px] text-[var(--xq-text-secondary)] truncate">
-              象棋X 会员 · 5,000 局云额度
+            <div
+              title={memberBreakdownSubtitle}
+              className="mt-2 font-mono-num text-[12px] text-[var(--xq-text-secondary)] truncate"
+            >
+              {memberBreakdownSubtitle}
             </div>
           </button>
 
+          {/* 3. Revenue & Orders */}
+          <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors flex flex-col justify-between">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('orders', { orderSubTab: 'orders', orderStatus: 'paid' })}
+              className="text-left w-full cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--xq-text-muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>累计实收营收</span>
+                </span>
+                <span className="font-mono-num text-[var(--xq-jade)]">
+                  近7天 {formatYuanFromCents(paidAmount7dCents)}
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="font-mono-num text-2xl sm:text-[26px] font-semibold tracking-tight text-[var(--xq-jade)]">
+                  {formatYuanFromCents(paidAmountCents)}
+                </span>
+                <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+                  {paidOrdersCount} 笔
+                </span>
+              </div>
+            </button>
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 text-[12px]">
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateTab('orders', {
+                    orderSubTab: 'orders',
+                    orderStatus: awaitingApprovalOrders > 0 ? 'awaiting_approval' : 'all',
+                  })
+                }
+                className={`hover:underline cursor-pointer ${
+                  awaitingApprovalOrders > 0
+                    ? 'font-semibold text-[var(--xq-celadon)]'
+                    : 'text-[var(--xq-text-secondary)]'
+                }`}
+              >
+                待核销 {awaitingApprovalOrders}
+              </button>
+              <span aria-hidden="true" className="text-[var(--xq-text-muted)]">·</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateTab('commercialization', { commercialSubTab: 'affiliates' })
+                }
+                className={`inline-flex items-center gap-1 hover:underline cursor-pointer ${
+                  pendingCommissionsCount > 0
+                    ? 'font-semibold text-[var(--xq-amber)]'
+                    : 'text-[var(--xq-text-secondary)]'
+                }`}
+              >
+                <Wallet className="h-3 w-3" aria-hidden="true" />
+                <span>待结佣金 {pendingCommissionsCount}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 4. Online & Sessions */}
           <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5">
             <div className="text-[12px] text-[var(--xq-text-muted)]">当前在线 · 有效会话</div>
             <div className="mt-1.5 flex items-baseline gap-2">
@@ -218,34 +414,31 @@ export function OverviewView({
             </div>
           </div>
 
+          {/* 5. Synced Games & Storage */}
           <button
             type="button"
             onClick={() => onNavigateTab('sync')}
-            className="text-left rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors"
+            className="text-left rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors cursor-pointer"
           >
-            <div className="text-[12px] text-[var(--xq-text-muted)]">云端同步棋谱数</div>
+            <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--xq-text-muted)]">
+              <span>云端同步棋谱</span>
+              <span className="font-mono-num text-[var(--xq-text-secondary)]">
+                {formatBytes(overview.totalSyncStorageBytes)}
+              </span>
+            </div>
             <div className="mt-1.5 font-mono-num text-2xl sm:text-[26px] font-semibold tracking-tight text-[var(--xq-text-primary)]">
               {overview.totalSyncedGames.toLocaleString()}
             </div>
             <div className="mt-2 font-mono-num text-[12px] text-[var(--xq-text-secondary)] truncate">
-              全部同步实体 {overview.totalSyncedRecords.toLocaleString()} 条
+              共 {overview.totalSyncedRecords.toLocaleString()} 条实体 · 单局均 {formatBytes(avgGameBytes)}
             </div>
           </button>
 
-          <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5">
-            <div className="text-[12px] text-[var(--xq-text-muted)]">云端数据存储占用</div>
-            <div className="mt-1.5 font-mono-num text-2xl sm:text-[26px] font-semibold tracking-tight text-[var(--xq-text-primary)]">
-              {formatBytes(overview.totalSyncStorageBytes)}
-            </div>
-            <div className="mt-2 font-mono-num text-[12px] text-[var(--xq-text-secondary)] truncate">
-              单局均值 {formatBytes(avgGameBytes)} · JSONB 净荷
-            </div>
-          </div>
-
+          {/* 6. Redeem Codes */}
           <button
             type="button"
             onClick={() => onNavigateTab('codes')}
-            className="text-left rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors"
+            className="text-left rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--xq-text-muted)]">
               <span>兑换码核销率</span>
@@ -262,15 +455,14 @@ export function OverviewView({
             </div>
           </button>
 
+          {/* Full-width Content Hub Card */}
           <button
             type="button"
             onClick={() => onNavigateTab('content')}
-            className="text-left col-span-2 lg:col-span-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="text-left col-span-2 lg:col-span-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 hover:border-[var(--xq-border-strong)] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer"
           >
             <div>
-              <div className="text-[12px] text-[var(--xq-text-muted)]">
-                内容与谱包发布
-              </div>
+              <div className="text-[12px] text-[var(--xq-text-muted)]">内容与谱包发布</div>
               <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
                 <span className="text-[13px] text-[var(--xq-text-secondary)]">
                   已发布谱包{' '}
@@ -302,7 +494,7 @@ export function OverviewView({
         </div>
       </section>
 
-      {/* Balanced 2-Column Lower Grid (6:4 on desktop, stacked on mobile/tablet) */}
+      {/* Balanced 2-Column Lower Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5">
         {/* Left: Gateway Policy & Capabilities Matrix */}
         <section
@@ -313,9 +505,7 @@ export function OverviewView({
             <h2 className="text-[15px] font-semibold text-[var(--xq-text-primary)]">
               网关能力与安全策略矩阵
             </h2>
-            <span className="text-[12px] text-[var(--xq-text-muted)]">
-              只读服务端环境配置
-            </span>
+            <span className="text-[12px] text-[var(--xq-text-muted)]">只读服务端环境配置</span>
           </div>
 
           <div className="mt-3 divide-y divide-[var(--xq-border)]">
@@ -325,9 +515,7 @@ export function OverviewView({
                 className="flex items-center justify-between gap-3 py-2.5 text-[13px]"
               >
                 <div className="min-w-0">
-                  <span className="text-[var(--xq-text-primary)] font-medium">
-                    {item.label}
-                  </span>
+                  <span className="text-[var(--xq-text-primary)] font-medium">{item.label}</span>
                   <span className="hidden sm:inline font-mono-num text-[11px] text-[var(--xq-text-muted)] ml-2">
                     {item.keyName}
                   </span>
@@ -350,13 +538,14 @@ export function OverviewView({
           className="xl:col-span-5 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 flex flex-col"
         >
           <div className="flex items-center justify-between gap-2 pb-3.5 border-b border-[var(--xq-border)]">
-            <h2 className="text-[15px] font-semibold text-[var(--xq-text-primary)]">
-              近期关键安全事件
+            <h2 className="text-[15px] font-semibold text-[var(--xq-text-primary)] inline-flex items-center gap-1.5">
+              <ShieldAlert className="h-4 w-4 text-[var(--xq-accent)]" aria-hidden="true" />
+              <span>近期关键安全事件</span>
             </h2>
             <button
               type="button"
               onClick={() => onNavigateTab('audit', { anomaliesOnly: true })}
-              className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--xq-accent)] hover:underline whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--xq-accent)] hover:underline whitespace-nowrap cursor-pointer"
             >
               <span>查看全部审计</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -379,26 +568,56 @@ export function OverviewView({
                     : risk === 'sensitive'
                       ? 'text-[var(--xq-amber)]'
                       : 'text-[var(--xq-text-muted)]';
+                const ip = ev.ip || String(ev.detail?.clientIp || '');
 
                 return (
                   <div key={ev.id} className="py-2.5 space-y-1">
                     <div className="flex items-center justify-between gap-2 text-[12px]">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className={`font-semibold shrink-0 ${riskColor}`}>{riskLabel}</span>
-                        <span className="font-mono-num text-[var(--xq-text-primary)] truncate">
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('audit', { auditQuery: ev.action })}
+                          title={`在审计日志中筛选 ${ev.action}`}
+                          className="font-mono-num text-[var(--xq-text-primary)] hover:text-[var(--xq-accent)] hover:underline truncate text-left cursor-pointer"
+                        >
                           {ev.action}
-                        </span>
+                        </button>
                       </div>
                       <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)] shrink-0">
                         #{ev.id}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-[var(--xq-text-muted)] font-mono-num">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--xq-text-muted)] font-mono-num">
                       <span>{formatDateTime(ev.createdAt)}</span>
                       <span>·</span>
-                      <span>IP {ev.ip || '—'}</span>
+                      {ip ? (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('audit', { auditQuery: ip })}
+                          title={`按来源 IP ${ip} 下钻审计日志`}
+                          className="text-[var(--xq-text-secondary)] hover:text-[var(--xq-accent)] hover:underline cursor-pointer"
+                        >
+                          IP {ip}
+                        </button>
+                      ) : (
+                        <span>IP —</span>
+                      )}
                       <span>·</span>
                       <span>{ev.actor}</span>
+                      {ev.userId && (
+                        <>
+                          <span>·</span>
+                          <button
+                            type="button"
+                            onClick={() => onInspectUser(ev.userId!)}
+                            title={`打开用户 ${ev.userId} 档案`}
+                            className="text-[var(--xq-celadon)] hover:underline cursor-pointer"
+                          >
+                            用户 {truncateId(ev.userId, 8, 4)}
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );

@@ -11,7 +11,9 @@ import type {
   AdminAdjustCreditsResponse,
   AdminUserSummary,
   AdminUsersListResponse,
+  AuditCategory,
   AuditLogEntry,
+  AuditLogsListResponse,
   BatchImportTrainingPuzzlesResponse,
   BatchPreviewTrainingPuzzlesResponse,
   ContentPack,
@@ -140,7 +142,17 @@ export interface AdminApiClient {
     item: UpsertTrainingPuzzleInput,
   ): Promise<{ item: TrainingPuzzleItem }>;
   deleteTrainingPuzzle(itemKey: string): Promise<void>;
-  getAuditLogs(limit?: number): Promise<{ logs: AuditLogEntry[] }>;
+  getAuditLogs(
+    params?:
+      | number
+      | {
+          q?: string;
+          category?: AuditCategory | string;
+          anomaliesOnly?: boolean;
+          limit?: number;
+          offset?: number;
+        },
+  ): Promise<AuditLogsListResponse>;
   getDownloadStats(days?: number, category?: DownloadCategory): Promise<DownloadStats>;
   getBillingOrders(params?: {
     status?: string;
@@ -601,8 +613,31 @@ export class LiveAdminApiClient implements AdminApiClient {
     return mapPublicDailyPuzzleResponse(date, data);
   }
 
-  getAuditLogs(limit = 80) {
-    return this.request<{ logs: AuditLogEntry[] }>(`/v1/admin/audit-logs?limit=${limit}`);
+  getAuditLogs(
+    params:
+      | number
+      | {
+          q?: string;
+          category?: AuditCategory | string;
+          anomaliesOnly?: boolean;
+          limit?: number;
+          offset?: number;
+        } = 80,
+  ) {
+    const qs = new URLSearchParams();
+    if (typeof params === 'number') {
+      qs.set('limit', String(params));
+    } else {
+      if (params.q && params.q.trim()) qs.set('q', params.q.trim());
+      if (params.category && params.category !== 'all') qs.set('category', params.category);
+      if (params.anomaliesOnly) qs.set('anomaliesOnly', 'true');
+      if (typeof params.limit === 'number') qs.set('limit', String(params.limit));
+      if (typeof params.offset === 'number' && params.offset > 0) qs.set('offset', String(params.offset));
+    }
+    const queryStr = qs.toString();
+    return this.request<AuditLogsListResponse>(
+      `/v1/admin/audit-logs${queryStr ? `?${queryStr}` : ''}`,
+    );
   }
 
   getDownloadStats(days = 30, category: DownloadCategory = 'installers') {

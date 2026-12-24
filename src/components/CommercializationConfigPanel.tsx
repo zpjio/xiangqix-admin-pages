@@ -26,6 +26,8 @@ import { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export interface CommercializationConfigPanelProps {
   apiBase?: string;
   token?: string | null;
+  initialSubTab?: SubTab;
+  onClearInitialSubTab?: () => void;
   onNotify?: (message: string, kind?: 'success' | 'error') => void;
 }
 
@@ -76,10 +78,19 @@ function commissionStatusBadge(status: string): { label: string; cls: string } {
 export const CommercializationConfigPanel: React.FC<CommercializationConfigPanelProps> = ({
   apiBase,
   token,
+  initialSubTab,
+  onClearInitialSubTab,
   onNotify,
 }) => {
   const api = useMemo(() => createCommercializationApi({ apiBase, token }), [apiBase, token]);
-  const [tab, setTab] = useState<SubTab>('plans');
+  const [tab, setTab] = useState<SubTab>(initialSubTab || 'plans');
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setTab(initialSubTab);
+      onClearInitialSubTab?.();
+    }
+  }, [initialSubTab, onClearInitialSubTab]);
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

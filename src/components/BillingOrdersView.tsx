@@ -17,6 +17,9 @@ import { BillingSkusPanel } from './BillingSkusPanel';
 interface BillingOrdersViewProps {
   api: AdminApiClient;
   refreshSignal: number;
+  initialSubTab?: 'orders' | 'skus';
+  initialStatusFilter?: string;
+  onClearInitialFilters?: () => void;
   onInspectUser: (userId: string) => void;
   onNotify: (message: string, tone?: ToastItem['tone']) => void;
 }
@@ -78,11 +81,30 @@ function formatChannel(ch: string): string {
 export function BillingOrdersView({
   api,
   refreshSignal,
+  initialSubTab,
+  initialStatusFilter,
+  onClearInitialFilters,
   onInspectUser,
   onNotify,
 }: BillingOrdersViewProps) {
-  const [subTab, setSubTab] = useState<'orders' | 'skus'>('skus');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [subTab, setSubTab] = useState<'orders' | 'skus'>(initialSubTab || 'skus');
+  const [statusFilter, setStatusFilter] = useState<string>(initialStatusFilter || 'all');
+
+  useEffect(() => {
+    let applied = false;
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+      applied = true;
+    }
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+      setPage(1);
+      applied = true;
+    }
+    if (applied) {
+      onClearInitialFilters?.();
+    }
+  }, [initialSubTab, initialStatusFilter, onClearInitialFilters]);
   const [channelFilter, setChannelFilter] = useState<string>('all');
   const [queryInput, setQueryInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
