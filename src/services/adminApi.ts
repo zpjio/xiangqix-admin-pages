@@ -7,6 +7,7 @@ import type {
   AdminBroadcastPayload,
   AdminDirectMessagePayload,
   AdminMessageCampaign,
+  AdminMessagesListResponse,
   AdminAdjustCreditsPayload,
   AdminAdjustCreditsResponse,
   AdminUserSummary,
@@ -164,10 +165,11 @@ export interface AdminApiClient {
   getBillingSkus(): Promise<{ skus: AdminBillingSku[] }>;
   createBillingSku(payload: CreateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
   updateBillingSku(code: string, payload: UpdateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
-  getMessageCampaigns(): Promise<{ campaigns: AdminMessageCampaign[] }>;
+  getMessageCampaigns(): Promise<AdminMessagesListResponse>;
   broadcastMessage(payload: AdminBroadcastPayload): Promise<{ campaign: AdminMessageCampaign }>;
   sendDirectMessage(payload: AdminDirectMessagePayload): Promise<{ messageId: string }>;
   toggleMessageCampaign(campaignId: string, active: boolean): Promise<void>;
+  deleteMessageCampaign(campaignId: string): Promise<void>;
   getDownloadChannel(): Promise<DownloadChannel>;
   updateDownloadChannel(payload: UpdateDownloadChannelPayload): Promise<DownloadChannel>;
   getVisionFeedback(params?: {
@@ -695,7 +697,7 @@ export class LiveAdminApiClient implements AdminApiClient {
   }
 
   getMessageCampaigns() {
-    return this.request<{ campaigns: AdminMessageCampaign[] }>('/v1/admin/messages');
+    return this.request<AdminMessagesListResponse>('/v1/admin/messages');
   }
 
   broadcastMessage(payload: AdminBroadcastPayload) {
@@ -716,6 +718,12 @@ export class LiveAdminApiClient implements AdminApiClient {
     return this.request<void>(`/v1/admin/messages/campaigns/${encodeURIComponent(campaignId)}`, {
       method: 'PATCH',
       body: JSON.stringify({ active }),
+    });
+  }
+
+  deleteMessageCampaign(campaignId: string) {
+    return this.request<void>(`/v1/admin/messages/campaigns/${encodeURIComponent(campaignId)}`, {
+      method: 'DELETE',
     });
   }
 

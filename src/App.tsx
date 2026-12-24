@@ -323,6 +323,7 @@ export default function App() {
           <MessagesAdminView
             api={api}
             refreshSignal={refreshSignal}
+            onInspectUser={handleInspectUserFromAnywhere}
             onNotify={pushToast}
           />
         )}

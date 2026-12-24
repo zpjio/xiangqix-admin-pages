@@ -144,6 +144,27 @@ export interface AdminMessageCampaign {
   createdAt: number;
 }
 
+export interface AdminDirectMessageRecord {
+  id: string;
+  userId: string;
+  userNickname: string;
+  category: 'system' | 'membership' | 'promo' | 'content' | string;
+  title: string;
+  body: string;
+  platforms: string[];
+  actionType: 'none' | 'open_upgrade' | 'open_url' | 'open_sync' | string;
+  actionLabel?: string | null;
+  actionTarget?: string | null;
+  dedupeKey?: string | null;
+  readAt?: number | null;
+  createdAt: number;
+}
+
+export interface AdminMessagesListResponse {
+  campaigns: AdminMessageCampaign[];
+  directMessages?: AdminDirectMessageRecord[];
+}
+
 export interface AdminBroadcastPayload {
   category: 'system' | 'membership' | 'promo' | 'content';
   title: string;
