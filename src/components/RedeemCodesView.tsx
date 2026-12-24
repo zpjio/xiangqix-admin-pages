@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Ban,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   FlaskConical,
@@ -52,6 +54,8 @@ type PendingAction =
   | { kind: 'delete-selected'; ids: string[] }
   | { kind: 'revoke-batch'; batch: BatchSummary }
   | { kind: 'delete-batch'; batch: BatchSummary };
+
+const PAGE_SIZE = 100;
 
 const STATUS_FILTER_OPTIONS: { id: RedeemCodeStatusFilter; label: string }[] = [
   { id: 'all', label: '全部' },
@@ -113,6 +117,7 @@ export function RedeemCodesView({
   const [subView, setSubView] = useState<SubView>('ledger');
   const [batchFilter, setBatchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<RedeemCodeStatusFilter>('all');
+  const [page, setPage] = useState(1);
   const [codes, setCodes] = useState<RedeemCodeRecord[]>([]);
   const [totalCodes, setTotalCodes] = useState<number>(0);
   const [redemptions, setRedemptions] = useState<RedemptionRecord[]>([]);
@@ -155,10 +160,17 @@ export function RedeemCodesView({
       const codeRes = await api.getRedeemCodes({
         batch: batchFilter.trim() || undefined,
         status: statusFilter,
-        limit: 100,
+        limit: PAGE_SIZE,
+        offset: (page - 1) * PAGE_SIZE,
       });
-      setCodes(codeRes.codes || []);
-      setTotalCodes(typeof codeRes.total === 'number' ? codeRes.total : (codeRes.codes || []).length);
+      const fetchedCodes = codeRes.codes || [];
+      const nextTotal = typeof codeRes.total === 'number' ? codeRes.total : fetchedCodes.length;
+      if (fetchedCodes.length === 0 && page > 1 && nextTotal > 0) {
+        setPage(Math.max(1, Math.ceil(nextTotal / PAGE_SIZE)));
+        return;
+      }
+      setCodes(fetchedCodes);
+      setTotalCodes(nextTotal);
       setRedemptions(codeRes.redemptions || []);
       setServerBatches(Array.isArray(codeRes.batches) ? codeRes.batches : null);
       setSelectedIds(new Set());
@@ -167,7 +179,19 @@ export function RedeemCodesView({
     } finally {
       setLoading(false);
     }
-  }, [api, batchFilter, statusFilter]);
+  }, [api, batchFilter, statusFilter, page]);
+
+  const totalPages = Math.max(1, Math.ceil(totalCodes / PAGE_SIZE));
+
+  const updateBatchFilter = useCallback((next: string) => {
+    setBatchFilter(next);
+    setPage(1);
+  }, []);
+
+  const updateStatusFilter = useCallback((next: RedeemCodeStatusFilter) => {
+    setStatusFilter(next);
+    setPage(1);
+  }, []);
 
   useEffect(() => {
     loadData();
@@ -395,7 +419,7 @@ export function RedeemCodesView({
           'success',
         );
         if (batchFilter === pendingAction.batch.batch && res.skipped === 0) {
-          setBatchFilter('');
+          updateBatchFilter('');
         }
       }
       setPendingAction(null);
@@ -631,7 +655,7 @@ export function RedeemCodesView({
             {batchFilter && (
               <button
                 type="button"
-                onClick={() => setBatchFilter('')}
+                onClick={() => updateBatchFilter('')}
                 className="text-[12px] text-[var(--xq-accent)] hover:underline"
               >
                 清除批次筛选（{batchFilter}）
@@ -656,7 +680,7 @@ export function RedeemCodesView({
                 >
                   <button
                     type="button"
-                    onClick={() => setBatchFilter(active ? '' : b.batch)}
+                    onClick={() => updateBatchFilter(active ? '' : b.batch)}
                     className="text-left w-full space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -754,7 +778,7 @@ export function RedeemCodesView({
               <input
                 type="search"
                 value={batchFilter}
-                onChange={(e) => setBatchFilter(e.target.value)}
+                onChange={(e) => updateBatchFilter(e.target.value)}
                 aria-label="按批次号筛选"
                 placeholder="按批次号精确筛选..."
                 className="font-mono-num w-full sm:w-56 min-h-[36px] rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-1.5 text-[12px]"
@@ -770,7 +794,7 @@ export function RedeemCodesView({
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setStatusFilter(opt.id)}
+                    onClick={() => updateStatusFilter(opt.id)}
                     className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       statusFilter === opt.id
                         ? 'bg-[var(--xq-accent-soft)] text-[var(--xq-accent)] border border-[var(--xq-accent)]/40'
@@ -1031,6 +1055,35 @@ export function RedeemCodesView({
                 })
               )}
             </div>
+
+            {totalCodes > PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/40 px-4 py-3 text-[12px]">
+                <span className="font-mono-num text-[var(--xq-text-muted)]">
+                  第 <strong className="text-[var(--xq-text-primary)]">{page}</strong> / {totalPages} 页 · 共{' '}
+                  <strong className="text-[var(--xq-text-primary)]">{totalCodes}</strong> 条（当前页 {codes.length} 条）
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={loading || page <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 text-[12px] font-medium text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <span>上一页</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading || page >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="min-h-[32px] inline-flex items-center gap-1 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 text-[12px] font-medium text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] disabled:opacity-40"
+                  >
+                    <span>下一页</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
 
