@@ -101,6 +101,15 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, refreshSignal]);
 
+  useEffect(() => {
+    if (!draft) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) setDraft(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [draft, saving]);
+
   const handleQuickToggle = async (sku: AdminBillingSku, patch: { active?: boolean; recommended?: boolean }) => {
     setTogglingCode(sku.code);
     try {
@@ -139,7 +148,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
       ...draft,
       originalYuanStr: centsToYuanInput(baseCents),
       priceYuanStr: centsToYuanInput(discounted),
-      badge: draft.badge.trim() ? draft.badge : `限时${discountLabel}`,
+      badge: `限时${discountLabel}`,
     });
   };
 
@@ -225,6 +234,11 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
     }
   };
 
+  // Pricing preview inside modal
+  const draftPriceCents = draft ? parseYuanToCents(draft.priceYuanStr) : null;
+  const draftOrigCents = draft ? parseYuanToCents(draft.originalYuanStr) : null;
+  const draftDays = draft && !draft.isLifetime ? Number(draft.durationDaysStr.trim()) : null;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -274,6 +288,12 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                     <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-[var(--xq-bg-elevated)] text-[var(--xq-text-secondary)]">
                       {sku.code}
                     </span>
+                    <span
+                      title="排序权重（越小越靠前）"
+                      className="font-mono-num text-[10px] px-1.5 py-0.5 rounded border border-[var(--xq-border)] text-[var(--xq-text-muted)]"
+                    >
+                      #{sku.sortOrder}
+                    </span>
                     {sku.badge && (
                       <span className="text-[11px] px-1.5 py-0.5 rounded border border-[var(--xq-amber)]/30 bg-[var(--xq-amber-soft)] text-[var(--xq-amber)] font-medium">
                         {sku.badge}
@@ -298,7 +318,7 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                 </button>
               </div>
 
-              <div className="flex items-baseline justify-between gap-2 pt-2.5 border-t border-[var(--xq-border)]">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 pt-2.5 border-t border-[var(--xq-border)]">
                 <div className="flex items-baseline gap-2">
                   <span className="text-xl font-bold font-mono-num text-[var(--xq-accent)]">
                     ¥{centsToYuanInput(sku.priceCents)}
@@ -313,12 +333,24 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 text-[11px]">
+                <div className="flex items-center gap-1.5 text-[11px]">
                   {sku.includesLinkAutoPlay && (
-                    <span className="inline-flex items-center gap-1 font-medium text-[var(--xq-amber)]">
+                    <span className="inline-flex items-center gap-1 font-medium text-[var(--xq-amber)] mr-1">
                       <Crown className="h-3 w-3" /> 含自动下棋
                     </span>
                   )}
+                  <button
+                    type="button"
+                    disabled={togglingCode === sku.code}
+                    onClick={() => void handleQuickToggle(sku, { recommended: !sku.recommended })}
+                    className={`px-2 py-0.5 rounded-full border font-medium transition-colors cursor-pointer ${
+                      sku.recommended
+                        ? 'border-[var(--xq-accent)]/40 bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]'
+                        : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
+                    }`}
+                  >
+                    {sku.recommended ? '取消主推' : '设为主推'}
+                  </button>
                   <button
                     type="button"
                     disabled={togglingCode === sku.code}
@@ -414,23 +446,35 @@ export function BillingSkusPanel({ api, refreshSignal, onNotify }: BillingSkusPa
               </label>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="text-[var(--xq-text-muted)] mr-1">快捷折扣：</span>
-              {[
-                { label: '5 折', ratio: 0.5 },
-                { label: '7 折', ratio: 0.7 },
-                { label: '8 折', ratio: 0.8 },
-                { label: '恢复原价', ratio: null },
-              ].map((btn) => (
-                <button
-                  key={btn.label}
-                  type="button"
-                  onClick={() => applyDiscount(btn.ratio)}
-                  className="px-2.5 py-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] transition-colors cursor-pointer"
-                >
-                  {btn.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[var(--xq-text-muted)] mr-1">快捷折扣：</span>
+                {[
+                  { label: '5 折', ratio: 0.5 },
+                  { label: '7 折', ratio: 0.7 },
+                  { label: '8 折', ratio: 0.8 },
+                  { label: '恢复原价', ratio: null },
+                ].map((btn) => (
+                  <button
+                    key={btn.label}
+                    type="button"
+                    onClick={() => applyDiscount(btn.ratio)}
+                    className="px-2.5 py-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] transition-colors cursor-pointer"
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+              {draftPriceCents && !Number.isNaN(draftPriceCents) && (
+                <span className="font-mono-num text-[var(--xq-text-muted)]">
+                  {draftOrigCents && !Number.isNaN(draftOrigCents) && draftOrigCents > draftPriceCents
+                    ? `${((draftPriceCents / draftOrigCents) * 10).toFixed(1)} 折`
+                    : '原价'}
+                  {draftDays && draftDays > 0
+                    ? ` · 约 ¥${(draftPriceCents / 100 / draftDays).toFixed(2)}/天`
+                    : ''}
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">

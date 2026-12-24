@@ -2,6 +2,7 @@ import { normalizeRedeemCode, resolveDailyPuzzleForDate } from '../lib/adminLogi
 import { sha256Hex } from '../lib/format';
 import type {
   AdminBillingOrder,
+  AdminBillingOrdersListResponse,
   AdminBillingSku,
   AdminBroadcastPayload,
   AdminDirectMessagePayload,
@@ -141,7 +142,13 @@ export interface AdminApiClient {
   deleteTrainingPuzzle(itemKey: string): Promise<void>;
   getAuditLogs(limit?: number): Promise<{ logs: AuditLogEntry[] }>;
   getDownloadStats(days?: number, category?: DownloadCategory): Promise<DownloadStats>;
-  getBillingOrders(params?: { status?: string; limit?: number }): Promise<{ orders: AdminBillingOrder[] }>;
+  getBillingOrders(params?: {
+    status?: string;
+    channel?: string;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<AdminBillingOrdersListResponse>;
   getBillingSkus(): Promise<{ skus: AdminBillingSku[] }>;
   createBillingSku(payload: CreateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
   updateBillingSku(code: string, payload: UpdateBillingSkuPayload): Promise<{ sku: AdminBillingSku }>;
@@ -614,12 +621,21 @@ export class LiveAdminApiClient implements AdminApiClient {
     });
   }
 
-  getBillingOrders(params?: { status?: string; limit?: number }) {
+  getBillingOrders(params?: {
+    status?: string;
+    channel?: string;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }) {
     const qs = new URLSearchParams();
     if (params?.status && params.status !== 'all') qs.set('status', params.status);
-    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.channel && params.channel !== 'all') qs.set('channel', params.channel);
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return this.request<{ orders: AdminBillingOrder[] }>(`/v1/admin/billing/orders${suffix}`);
+    return this.request<AdminBillingOrdersListResponse>(`/v1/admin/billing/orders${suffix}`);
   }
 
   getBillingSkus() {

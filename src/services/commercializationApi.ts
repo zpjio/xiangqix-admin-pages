@@ -121,6 +121,8 @@ export interface CreateCouponInput {
   skuCodes: string[];
   maxUses: number | null;
   perUserLimit: number;
+  startsAtMs?: number | null;
+  endsAtMs?: number | null;
   campaignTag: string;
 }
 
@@ -163,6 +165,7 @@ export interface AdminAffiliateCommissionDto {
 export interface ExpiryReminderRunStats {
   scannedUsers: number;
   sentMessages: number;
+  weappSent?: number;
 }
 
 export interface CommercializationClientOptions {
@@ -235,6 +238,14 @@ export function createCommercializationApi(opts: CommercializationClientOptions 
       );
       return data.coupon ?? data;
     },
+    async patchCoupon(couponId: string, active: boolean): Promise<AdminBillingCouponDto> {
+      const data = await requestJson<{ coupon?: AdminBillingCouponDto } & AdminBillingCouponDto>(
+        `/v1/admin/billing/coupons/${encodeURIComponent(couponId)}`,
+        { method: 'PATCH', body: JSON.stringify({ active }) },
+        opts,
+      );
+      return data.coupon ?? data;
+    },
     async listAffiliates(): Promise<AdminAffiliatePartnerDto[]> {
       const data = await requestJson<{ affiliates: AdminAffiliatePartnerDto[] }>(
         '/v1/admin/affiliates',
@@ -258,6 +269,19 @@ export function createCommercializationApi(opts: CommercializationClientOptions 
         opts,
       );
       return data.commissions ?? [];
+    },
+    async updateAffiliateCommissionStatus(
+      commissionId: string,
+      status: 'pending' | 'settled' | 'reversed',
+    ): Promise<AdminAffiliateCommissionDto> {
+      const data = await requestJson<
+        { commission?: AdminAffiliateCommissionDto } & AdminAffiliateCommissionDto
+      >(
+        `/v1/admin/affiliates/commissions/${encodeURIComponent(commissionId)}`,
+        { method: 'PATCH', body: JSON.stringify({ status }) },
+        opts,
+      );
+      return data.commission ?? data;
     },
     async runExpiryReminders(): Promise<ExpiryReminderRunStats> {
       return requestJson<ExpiryReminderRunStats>(

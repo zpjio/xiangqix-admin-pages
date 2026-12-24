@@ -85,6 +85,8 @@ export interface AdminBillingOrder {
   planCode: string;
   amountCents: number;
   amountYuan: string;
+  couponCode?: string | null;
+  discountCents?: number;
   channel: string;
   provider: string;
   providerOrderId?: string | null;
@@ -93,6 +95,20 @@ export interface AdminBillingOrder {
   entitlementId?: string | null;
   paidAt?: number | null;
   createdAt: number;
+}
+
+export interface AdminBillingOrdersStats {
+  totalOrders: number;
+  paidOrders: number;
+  paidAmountCents: number;
+  awaitingApprovalOrders: number;
+  pendingOrders: number;
+}
+
+export interface AdminBillingOrdersListResponse {
+  total?: number;
+  stats?: AdminBillingOrdersStats;
+  orders: AdminBillingOrder[];
 }
 
 export interface AdminBillingSku {

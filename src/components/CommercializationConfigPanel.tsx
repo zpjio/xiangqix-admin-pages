@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
   Check,
+  Copy,
   Edit3,
   Handshake,
   Layers,
@@ -11,6 +12,7 @@ import {
   TicketPercent,
   X,
 } from 'lucide-react';
+import { formatDateShort, formatDateTime, truncateId } from '../lib/format';
 import {
   createCommercializationApi,
   type AdminAffiliateCommissionDto,
@@ -19,6 +21,7 @@ import {
   type AdminPlanDto,
   type ExpiryReminderRunStats,
 } from '../services/commercializationApi';
+import { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 
 export interface CommercializationConfigPanelProps {
   apiBase?: string;
@@ -54,6 +57,7 @@ function commissionStatusBadge(status: string): { label: string; cls: string } {
         label: '待结算',
         cls: 'border-[var(--xq-amber)]/35 bg-[var(--xq-amber-soft)] text-[var(--xq-amber)]',
       };
+    case 'reversed':
     case 'void':
     case 'refunded':
     case 'cancelled':
@@ -79,31 +83,42 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<Omit<ConfirmDialogProps, 'onCancel'> | null>(
+    null,
+  );
+  const [confirmLoading, setConfirmLoading] = useState(false);
 
   // Plans state
   const [plans, setPlans] = useState<AdminPlanDto[]>([]);
   const [editingPlan, setEditingPlan] = useState<AdminPlanDto | null>(null);
 
-  // Coupons state
+  // Coupons state (use Yuan for fixed amount & min threshold to avoid 100x ops mistakes)
   const [coupons, setCoupons] = useState<AdminBillingCouponDto[]>([]);
   const [couponCode, setCouponCode] = useState('');
   const [couponDesc, setCouponDesc] = useState('');
   const [couponType, setCouponType] = useState<'fixed_cents' | 'percent_off'>('fixed_cents');
-  const [couponValue, setCouponValue] = useState(500);
-  const [couponMinCents, setCouponMinCents] = useState(0);
+  const [couponAmountInput, setCouponAmountInput] = useState('5');
+  const [couponMinYuanInput, setCouponMinYuanInput] = useState('0');
   const [couponMaxUses, setCouponMaxUses] = useState('');
   const [couponPerUser, setCouponPerUser] = useState(1);
+  const [couponEndsDate, setCouponEndsDate] = useState('');
   const [couponTag, setCouponTag] = useState('');
+  const [togglingCouponId, setTogglingCouponId] = useState<string | null>(null);
 
   // Affiliates state
   const [affiliates, setAffiliates] = useState<AdminAffiliatePartnerDto[]>([]);
   const [commissions, setCommissions] = useState<AdminAffiliateCommissionDto[]>([]);
+  const [commissionPartnerFilter, setCommissionPartnerFilter] = useState<string>('');
+  const [editingAffCode, setEditingAffCode] = useState<string | null>(null);
   const [affCode, setAffCode] = useState('');
   const [affName, setAffName] = useState('');
   const [affChannel, setAffChannel] = useState('');
   const [affCoupon, setAffCoupon] = useState('');
   const [affBps, setAffBps] = useState(2000);
+  const [affEnabled, setAffEnabled] = useState(true);
   const [affNotes, setAffNotes] = useState('');
+  const [updatingCommissionId, setUpdatingCommissionId] = useState<string | null>(null);
 
   // Expiry reminder state
   const [reminderStats, setReminderStats] = useState<ExpiryReminderRunStats | null>(null);
@@ -119,7 +134,17 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
     onNotify?.(msg, kind);
   };
 
-  const loadCurrentTab = async (target: SubTab = tab) => {
+  const handleCopy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(text);
+      setTimeout(() => setCopiedKey((prev) => (prev === text ? null : prev)), 1500);
+    } catch {
+      notify('剪贴板写入失败，请手动复制', 'error');
+    }
+  };
+
+  const loadCurrentTab = async (target: SubTab = tab, partnerFilter = commissionPartnerFilter) => {
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -129,7 +154,10 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
       } else if (target === 'coupons') {
         setCoupons(await api.listCoupons());
       } else if (target === 'affiliates') {
-        const [a, c] = await Promise.all([api.listAffiliates(), api.listAffiliateCommissions()]);
+        const [a, c] = await Promise.all([
+          api.listAffiliates(),
+          api.listAffiliateCommissions(partnerFilter || undefined),
+        ]);
         setAffiliates(a);
         setCommissions(c);
       }
@@ -145,51 +173,93 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
-  const handleSavePlan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingPlan) return;
-    if (
-      !window.confirm(
-        `确认保存档位「${editingPlan.code}」的配额修改？保存后将实时同步到桌面端权益目录。`,
-      )
-    ) {
-      return;
-    }
+  const handleCommissionFilterChange = async (partnerCode: string) => {
+    setCommissionPartnerFilter(partnerCode);
     setLoading(true);
     try {
-      await api.updatePlan(editingPlan.code, {
-        name: editingPlan.name,
-        active: editingPlan.code === 'free' ? true : editingPlan.active,
-        features: editingPlan.features,
-      });
-      setEditingPlan(null);
-      await loadCurrentTab('plans');
-      notify(`档位 ${editingPlan.code} 已更新`);
+      setCommissions(await api.listAffiliateCommissions(partnerCode || undefined));
     } catch (err) {
-      notify(err instanceof Error ? err.message : '保存失败', 'error');
+      notify(err instanceof Error ? err.message : '筛选佣金明细失败', 'error');
     } finally {
       setLoading(false);
     }
   };
 
+  const handleSavePlan = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPlan) return;
+    const planSnapshot = editingPlan;
+    setConfirmState({
+      open: true,
+      title: `确认保存档位「${planSnapshot.code}」配额`,
+      description: '保存后将实时同步至桌面端与移动端权益目录，影响该档位用户的配额上限。',
+      impacts: [
+        `云棋谱上限：${planSnapshot.features.maxSyncedGames} 局 · 设备数：${planSnapshot.features.maxDevices} 台`,
+        `AI 识谱 ${planSnapshot.features.visionDaily}/日 · AI 教练 ${planSnapshot.features.aiCoachDaily}/日`,
+      ],
+      confirmLabel: '确认保存并生效',
+      onConfirm: async () => {
+        setConfirmLoading(true);
+        try {
+          await api.updatePlan(planSnapshot.code, {
+            name: planSnapshot.name,
+            active: planSnapshot.code === 'free' ? true : planSnapshot.active,
+            features: planSnapshot.features,
+          });
+          setConfirmState(null);
+          setEditingPlan(null);
+          await loadCurrentTab('plans');
+          notify(`档位 ${planSnapshot.code} 已更新`);
+        } catch (err) {
+          notify(err instanceof Error ? err.message : '保存失败', 'error');
+        } finally {
+          setConfirmLoading(false);
+        }
+      },
+    });
+  };
+
   const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
+    const rawVal = Number(couponAmountInput);
+    const rawMin = Number(couponMinYuanInput || '0');
+    if (!Number.isFinite(rawVal) || rawVal <= 0) {
+      notify('请输入有效的优惠数值', 'error');
+      return;
+    }
+    const discountValue =
+      couponType === 'fixed_cents' ? Math.round(rawVal * 100) : Math.round(rawVal);
+    if (couponType === 'percent_off' && (discountValue < 1 || discountValue > 99)) {
+      notify('折扣百分比需在 1 ~ 99 之间', 'error');
+      return;
+    }
+    if (!Number.isFinite(rawMin) || rawMin < 0) {
+      notify('使用门槛金额无效', 'error');
+      return;
+    }
+    const minAmountCents = Math.round(rawMin * 100);
+    const endsAtMs = couponEndsDate
+      ? new Date(`${couponEndsDate}T23:59:59+08:00`).getTime()
+      : null;
+
     setLoading(true);
     try {
       await api.createCoupon({
         code: couponCode.trim().toUpperCase(),
         description: couponDesc.trim(),
         discountType: couponType,
-        discountValue: Number(couponValue),
-        minAmountCents: Number(couponMinCents),
+        discountValue,
+        minAmountCents,
         skuCodes: [],
         maxUses: couponMaxUses.trim() ? Number(couponMaxUses) : null,
         perUserLimit: Number(couponPerUser),
+        endsAtMs: endsAtMs && Number.isFinite(endsAtMs) ? endsAtMs : null,
         campaignTag: couponTag.trim(),
       });
       setCouponCode('');
       setCouponDesc('');
       setCouponTag('');
+      setCouponEndsDate('');
       await loadCurrentTab('coupons');
       notify('优惠码创建成功');
     } catch (err) {
@@ -197,6 +267,41 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleToggleCoupon = async (c: AdminBillingCouponDto) => {
+    setTogglingCouponId(c.id);
+    try {
+      const updated = await api.patchCoupon(c.id, !c.active);
+      setCoupons((prev) => prev.map((item) => (item.id === c.id ? updated : item)));
+      notify(`优惠码 ${c.code} 已${updated.active ? '启用' : '停用'}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '切换优惠码状态失败', 'error');
+    } finally {
+      setTogglingCouponId(null);
+    }
+  };
+
+  const resetAffiliateForm = () => {
+    setEditingAffCode(null);
+    setAffCode('');
+    setAffName('');
+    setAffChannel('');
+    setAffCoupon('');
+    setAffBps(2000);
+    setAffEnabled(true);
+    setAffNotes('');
+  };
+
+  const startEditAffiliate = (a: AdminAffiliatePartnerDto) => {
+    setEditingAffCode(a.code);
+    setAffCode(a.code);
+    setAffName(a.partnerName);
+    setAffChannel(a.downloadChannelCode || '');
+    setAffCoupon(a.couponCode || '');
+    setAffBps(a.commissionBps);
+    setAffEnabled(a.enabled);
+    setAffNotes(a.notes || '');
   };
 
   const handleUpsertAffiliate = async (e: React.FormEvent) => {
@@ -209,16 +314,13 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
         downloadChannelCode: affChannel.trim() || null,
         couponCode: affCoupon.trim().toUpperCase() || null,
         commissionBps: Number(affBps),
-        enabled: true,
+        enabled: affEnabled,
         notes: affNotes.trim() || null,
       });
-      setAffCode('');
-      setAffName('');
-      setAffChannel('');
-      setAffCoupon('');
-      setAffNotes('');
+      const wasEdit = Boolean(editingAffCode);
+      resetAffiliateForm();
       await loadCurrentTab('affiliates');
-      notify('分销合作方已保存');
+      notify(wasEdit ? '分销合作方已更新' : '分销合作方已保存');
     } catch (err) {
       notify(err instanceof Error ? err.message : '保存合作方失败', 'error');
     } finally {
@@ -226,20 +328,86 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
     }
   };
 
-  const handleRunReminders = async () => {
-    if (!window.confirm('确认立即执行一次温和到期站内信扫描？（同一提醒周期具备幂等去重，不会重复打扰）')) {
-      return;
-    }
+  const handleToggleAffiliateEnabled = async (a: AdminAffiliatePartnerDto) => {
     setLoading(true);
     try {
-      const stats = await api.runExpiryReminders();
-      setReminderStats(stats);
-      notify(`扫描完成：检查 ${stats.scannedUsers} 位临期用户，新发送 ${stats.sentMessages} 条站内信`);
+      await api.upsertAffiliate({
+        code: a.code,
+        partnerName: a.partnerName,
+        downloadChannelCode: a.downloadChannelCode,
+        couponCode: a.couponCode,
+        commissionBps: a.commissionBps,
+        enabled: !a.enabled,
+        notes: a.notes,
+      });
+      await loadCurrentTab('affiliates');
+      notify(`合作方「${a.partnerName}」已${a.enabled ? '停用' : '启用'}`);
     } catch (err) {
-      notify(err instanceof Error ? err.message : '执行失败', 'error');
+      notify(err instanceof Error ? err.message : '更新合作方状态失败', 'error');
     } finally {
       setLoading(false);
     }
+  };
+
+  const requestCommissionStatusUpdate = (
+    cm: AdminAffiliateCommissionDto,
+    nextStatus: 'settled' | 'reversed',
+  ) => {
+    const isSettle = nextStatus === 'settled';
+    setConfirmState({
+      open: true,
+      title: isSettle ? '确认标记该笔佣金为「已结算」' : '确认作废该笔分销佣金',
+      description: isSettle
+        ? '标记后将计入该合作方的「累计已结算佣金」，并写入审计日志。'
+        : '作废后该笔订单不再计入有效分销单数与待结算佣金（适用于退款订单）。',
+      impacts: [
+        `合作方：${cm.partnerCode}`,
+        `归因佣金：${centsToYuan(cm.commissionCents)}（订单实付 ${centsToYuan(cm.orderAmountCents)}）`,
+      ],
+      danger: !isSettle,
+      confirmLabel: isSettle ? '确认已结算' : '确认作废',
+      onConfirm: async () => {
+        setConfirmLoading(true);
+        setUpdatingCommissionId(cm.id);
+        try {
+          await api.updateAffiliateCommissionStatus(cm.id, nextStatus);
+          setConfirmState(null);
+          await loadCurrentTab('affiliates');
+          notify(isSettle ? '佣金已标记结算' : '佣金已作废');
+        } catch (err) {
+          notify(err instanceof Error ? err.message : '更新佣金状态失败', 'error');
+        } finally {
+          setConfirmLoading(false);
+          setUpdatingCommissionId(null);
+        }
+      },
+    });
+  };
+
+  const requestRunReminders = () => {
+    setConfirmState({
+      open: true,
+      title: '确认立即执行会员到期站内信扫描',
+      description: '将扫描 7 天内即将到期的试用与付费会员（跳过永久版），同一提醒周期内置幂等去重，不会重复打扰。',
+      confirmLabel: '立即扫描并发送',
+      onConfirm: async () => {
+        setConfirmLoading(true);
+        try {
+          const stats = await api.runExpiryReminders();
+          setReminderStats(stats);
+          setConfirmState(null);
+          notify(
+            `扫描完成：检查 ${stats.scannedUsers} 位临期用户，新发送 ${stats.sentMessages} 条站内信${
+              typeof stats.weappSent === 'number' ? `、${stats.weappSent} 条微信订阅通知` : ''
+            }`,
+          );
+        } catch (err) {
+          notify(err instanceof Error ? err.message : '执行失败', 'error');
+        } finally {
+          setConfirmLoading(false);
+        }
+      },
+    });
   };
 
   const affiliateTotals = useMemo(() => {
@@ -344,8 +512,8 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                 <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-elevated)]/60 text-[var(--xq-text-muted)]">
                   <th className="px-4 py-3 font-medium">档位编码</th>
                   <th className="px-4 py-3 font-medium">显示名称</th>
-                  <th className="px-4 py-3 font-medium">云棋谱上限</th>
-                  <th className="px-4 py-3 font-medium">设备数</th>
+                  <th className="px-4 py-3 font-medium">云棋谱 / 设备</th>
+                  <th className="px-4 py-3 font-medium">快照保留</th>
                   <th className="px-4 py-3 font-medium">AI 识谱 / 日</th>
                   <th className="px-4 py-3 font-medium">AI 教练 / 日</th>
                   <th className="px-4 py-3 font-medium">高级能力</th>
@@ -371,10 +539,10 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                       </td>
                       <td className="px-4 py-3 font-medium text-[var(--xq-text-primary)]">{p.name}</td>
                       <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
-                        {p.features.maxSyncedGames.toLocaleString()}
+                        {p.features.maxSyncedGames.toLocaleString()} 局 · {p.features.maxDevices} 台
                       </td>
-                      <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
-                        {p.features.maxDevices}
+                      <td className="px-4 py-3 font-mono-num text-[var(--xq-text-secondary)]">
+                        {p.features.snapshotDays} 天
                       </td>
                       <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
                         {p.features.visionDaily}
@@ -595,7 +763,7 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
             <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-2.5">
               <span className="text-sm font-semibold text-[var(--xq-text-primary)]">新建优惠码</span>
               <span className="text-[11px] text-[var(--xq-text-muted)]">
-                支持立减金额（分）或折扣百分比
+                金额均以「元」输入，提交时自动换算为分
               </span>
             </div>
 
@@ -624,33 +792,40 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                 <select
                   className={INPUT_CLS}
                   value={couponType}
-                  onChange={(e) => setCouponType(e.target.value as 'fixed_cents' | 'percent_off')}
+                  onChange={(e) => {
+                    const next = e.target.value as 'fixed_cents' | 'percent_off';
+                    setCouponType(next);
+                    setCouponAmountInput(next === 'fixed_cents' ? '5' : '15');
+                  }}
                 >
-                  <option value="fixed_cents">直减金额（分）</option>
-                  <option value="percent_off">折扣百分比（1-99）</option>
+                  <option value="fixed_cents">直减金额（元）</option>
+                  <option value="percent_off">折扣立减百分比（1-99%）</option>
                 </select>
               </label>
               <label className="space-y-1">
                 <span className="text-[var(--xq-text-secondary)]">
-                  {couponType === 'fixed_cents' ? '立减金额（分）*' : '折扣比例（1-99%）*'}
+                  {couponType === 'fixed_cents' ? '立减金额（元）*' : '立减比例（1-99%）*'}
                 </span>
                 <input
                   type="number"
-                  min={1}
+                  step={couponType === 'fixed_cents' ? '0.01' : '1'}
+                  min={couponType === 'fixed_cents' ? '0.01' : '1'}
+                  max={couponType === 'percent_off' ? '99' : undefined}
                   required
                   className={`${INPUT_CLS} font-mono-num`}
-                  value={couponValue}
-                  onChange={(e) => setCouponValue(Number(e.target.value))}
+                  value={couponAmountInput}
+                  onChange={(e) => setCouponAmountInput(e.target.value)}
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-[var(--xq-text-secondary)]">使用门槛（分，0 不限）</span>
+                <span className="text-[var(--xq-text-secondary)]">使用门槛（元，0 不限）</span>
                 <input
                   type="number"
-                  min={0}
+                  step="0.01"
+                  min="0"
                   className={`${INPUT_CLS} font-mono-num`}
-                  value={couponMinCents}
-                  onChange={(e) => setCouponMinCents(Number(e.target.value))}
+                  value={couponMinYuanInput}
+                  onChange={(e) => setCouponMinYuanInput(e.target.value)}
                 />
               </label>
               <label className="space-y-1">
@@ -675,6 +850,15 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                 />
               </label>
               <label className="space-y-1">
+                <span className="text-[var(--xq-text-secondary)]">截止日期（可选）</span>
+                <input
+                  type="date"
+                  className={`${INPUT_CLS} font-mono-num`}
+                  value={couponEndsDate}
+                  onChange={(e) => setCouponEndsDate(e.target.value)}
+                />
+              </label>
+              <label className="space-y-1 sm:col-span-2 md:col-span-4">
                 <span className="text-[var(--xq-text-secondary)]">活动标签（可选）</span>
                 <input
                   placeholder="如 2026_spring"
@@ -685,7 +869,18 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
               </label>
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--xq-text-muted)]">
+                预览规则：
+                <strong className="text-[var(--xq-accent)] ml-1">
+                  {couponType === 'fixed_cents'
+                    ? `立减 ¥${Number(couponAmountInput || 0).toFixed(2)}`
+                    : `立减 ${Number(couponAmountInput || 0)}%（实付 ${(100 - Number(couponAmountInput || 0)).toFixed(0)}%）`}
+                </strong>
+                {Number(couponMinYuanInput || 0) > 0
+                  ? ` · 满 ¥${Number(couponMinYuanInput).toFixed(2)} 可用`
+                  : ' · 无门槛'}
+              </span>
               <button type="submit" disabled={loading} className={PRIMARY_BTN_CLS}>
                 <Plus className="h-3.5 w-3.5" />
                 <span>新建优惠码</span>
@@ -700,17 +895,42 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                   <th className="px-4 py-3 font-medium">优惠码</th>
                   <th className="px-4 py-3 font-medium">优惠规则</th>
                   <th className="px-4 py-3 font-medium">已核销 / 限量</th>
-                  <th className="px-4 py-3 font-medium">活动标签</th>
+                  <th className="px-4 py-3 font-medium">有效期 / 标签</th>
                   <th className="px-4 py-3 font-medium">状态</th>
+                  <th className="px-4 py-3 font-medium text-right">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--xq-border)]">
                 {coupons.map((c) => (
-                  <tr key={c.id} className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors">
+                  <tr
+                    key={c.id}
+                    className={`hover:bg-[var(--xq-bg-elevated)]/50 transition-colors ${
+                      c.active ? '' : 'opacity-65'
+                    }`}
+                  >
                     <td className="px-4 py-3">
-                      <span className="font-mono-num rounded bg-[var(--xq-bg-elevated)] px-2 py-0.5 font-semibold text-[var(--xq-text-primary)]">
-                        {c.code}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono-num rounded bg-[var(--xq-bg-elevated)] px-2 py-0.5 font-semibold text-[var(--xq-text-primary)]">
+                          {c.code}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy(c.code)}
+                          aria-label={`复制优惠码 ${c.code}`}
+                          className="rounded p-0.5 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+                        >
+                          {copiedKey === c.code ? (
+                            <Check className="h-3 w-3 text-[var(--xq-jade)]" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                        </button>
+                      </div>
+                      {c.description && (
+                        <div className="mt-0.5 text-[11px] text-[var(--xq-text-muted)] truncate max-w-[200px]">
+                          {c.description}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-[var(--xq-text-primary)]">
                       <span className="font-semibold text-[var(--xq-accent)]">
@@ -727,8 +947,13 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                     <td className="px-4 py-3 font-mono-num text-[var(--xq-text-primary)]">
                       {c.usedCount} / {c.maxUses ?? '不限'}
                     </td>
-                    <td className="px-4 py-3 text-[var(--xq-text-secondary)]">
-                      {c.campaignTag || '—'}
+                    <td className="px-4 py-3 text-[11px] text-[var(--xq-text-secondary)]">
+                      <div className="font-mono-num">
+                        {c.endsAt ? `至 ${formatDateShort(c.endsAt)}` : '长期有效'}
+                      </div>
+                      {c.campaignTag && (
+                        <div className="text-[var(--xq-text-muted)]">{c.campaignTag}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -738,14 +963,28 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                             : 'border-[var(--xq-border)] bg-[var(--xq-bg-subtle)] text-[var(--xq-text-muted)]'
                         }`}
                       >
-                        {c.active ? '启用' : '停用'}
+                        {c.active ? '启用' : '已停用'}
                       </span>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        disabled={togglingCouponId === c.id}
+                        onClick={() => void handleToggleCoupon(c)}
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                          c.active
+                            ? 'border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)] hover:brightness-110'
+                            : 'border-[var(--xq-jade)]/40 bg-[var(--xq-jade-soft)] text-[var(--xq-jade)] hover:brightness-110'
+                        }`}
+                      >
+                        {c.active ? '停用' : '重新启用'}
+                      </button>
                     </td>
                   </tr>
                 ))}
                 {coupons.length === 0 && !loading && (
                   <tr>
-                    <td colSpan={5} className="px-4 py-10 text-center text-[var(--xq-text-muted)]">
+                    <td colSpan={6} className="px-4 py-10 text-center text-[var(--xq-text-muted)]">
                       暂无优惠码记录
                     </td>
                   </tr>
@@ -788,15 +1027,27 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
 
           <form
             onSubmit={handleUpsertAffiliate}
-            className="space-y-4 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 text-xs"
+            className={`space-y-4 rounded-xl border bg-[var(--xq-bg-surface)] p-4 sm:p-5 text-xs ${
+              editingAffCode ? 'border-[var(--xq-accent)]/60' : 'border-[var(--xq-border)]'
+            }`}
           >
             <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-2.5">
               <span className="text-sm font-semibold text-[var(--xq-text-primary)]">
-                新增 / 更新分销合作方
+                {editingAffCode ? `编辑分销合作方 · ${editingAffCode}` : '新增 / 更新分销合作方'}
               </span>
-              <span className="text-[11px] text-[var(--xq-text-muted)]">
-                支持绑定下载渠道码或专属优惠码自动归因
-              </span>
+              {editingAffCode ? (
+                <button
+                  type="button"
+                  onClick={resetAffiliateForm}
+                  className="text-xs text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+                >
+                  取消编辑
+                </button>
+              ) : (
+                <span className="text-[11px] text-[var(--xq-text-muted)]">
+                  支持绑定下载渠道码或专属优惠码自动归因
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
@@ -804,8 +1055,9 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                 <span className="text-[var(--xq-text-secondary)]">合作方编码 *</span>
                 <input
                   required
+                  disabled={Boolean(editingAffCode)}
                   placeholder="如 KOL_WANG"
-                  className={`${INPUT_CLS} font-mono-num uppercase`}
+                  className={`${INPUT_CLS} font-mono-num uppercase disabled:opacity-60`}
                   value={affCode}
                   onChange={(e) => setAffCode(e.target.value)}
                 />
@@ -863,11 +1115,27 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
               </label>
             </div>
 
-            <div className="flex justify-end">
-              <button type="submit" disabled={loading} className={PRIMARY_BTN_CLS}>
-                <Plus className="h-3.5 w-3.5" />
-                <span>保存分销合作方</span>
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs text-[var(--xq-text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={affEnabled}
+                  onChange={(e) => setAffEnabled(e.target.checked)}
+                  className="accent-[var(--xq-accent-bg)]"
+                />
+                <span>启用该合作方归因</span>
+              </label>
+              <div className="flex items-center gap-2">
+                {editingAffCode && (
+                  <button type="button" onClick={resetAffiliateForm} className={SECONDARY_BTN_CLS}>
+                    取消
+                  </button>
+                )}
+                <button type="submit" disabled={loading} className={PRIMARY_BTN_CLS}>
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{editingAffCode ? '保存修改' : '保存分销合作方'}</span>
+                </button>
+              </div>
             </div>
           </form>
 
@@ -881,18 +1149,29 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                   <th className="px-4 py-3 font-medium">佣金比例</th>
                   <th className="px-4 py-3 font-medium">有效单数</th>
                   <th className="px-4 py-3 font-medium">待结算 / 已结算</th>
+                  <th className="px-4 py-3 font-medium text-right">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--xq-border)]">
                 {affiliates.map((a) => (
-                  <tr key={a.code} className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors">
+                  <tr
+                    key={a.code}
+                    className={`hover:bg-[var(--xq-bg-elevated)]/50 transition-colors ${
+                      a.enabled ? '' : 'opacity-60'
+                    }`}
+                  >
                     <td className="px-4 py-3">
                       <span className="font-mono-num rounded bg-[var(--xq-bg-elevated)] px-2 py-0.5 font-semibold text-[var(--xq-text-primary)]">
                         {a.code}
                       </span>
                     </td>
-                    <td className="px-4 py-3 font-medium text-[var(--xq-text-primary)]">
-                      {a.partnerName}
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-[var(--xq-text-primary)]">{a.partnerName}</div>
+                      {a.notes && (
+                        <div className="text-[11px] text-[var(--xq-text-muted)] truncate max-w-[180px]">
+                          {a.notes}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-mono-num text-[var(--xq-text-secondary)]">
                       {a.couponCode || '—'} / {a.downloadChannelCode || '—'}
@@ -912,11 +1191,34 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                         {centsToYuan(a.settledCommissionCents)}
                       </span>
                     </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => startEditAffiliate(a)}
+                          className="rounded-md border border-[var(--xq-border)] px-2 py-1 text-[11px] text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-accent)] cursor-pointer"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => void handleToggleAffiliateEnabled(a)}
+                          className={`rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                            a.enabled
+                              ? 'border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)]'
+                              : 'border-[var(--xq-jade)]/40 bg-[var(--xq-jade-soft)] text-[var(--xq-jade)]'
+                          }`}
+                        >
+                          {a.enabled ? '停用' : '启用'}
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
                 {affiliates.length === 0 && !loading && (
                   <tr>
-                    <td colSpan={6} className="px-4 py-10 text-center text-[var(--xq-text-muted)]">
+                    <td colSpan={7} className="px-4 py-10 text-center text-[var(--xq-text-muted)]">
                       暂无分销合作方，可在上方表单添加首位推广主播
                     </td>
                   </tr>
@@ -925,36 +1227,71 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
             </table>
           </div>
 
-          {commissions.length > 0 && (
-            <div className="overflow-x-auto rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)]">
-              <div className="border-b border-[var(--xq-border)] px-4 py-3 text-xs font-semibold text-[var(--xq-text-primary)]">
-                最近分销佣金明细（前 30 条）
+          <div className="overflow-x-auto rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--xq-border)] px-4 py-3 text-xs">
+              <span className="font-semibold text-[var(--xq-text-primary)]">
+                分销佣金明细（共 {commissions.length} 条）
+              </span>
+              <select
+                aria-label="按合作方筛选佣金"
+                value={commissionPartnerFilter}
+                onChange={(e) => void handleCommissionFilterChange(e.target.value)}
+                className="rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2.5 py-1 text-xs text-[var(--xq-text-primary)]"
+              >
+                <option value="">全部合作方</option>
+                {affiliates.map((a) => (
+                  <option key={a.code} value={a.code}>
+                    {a.partnerName} ({a.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+            {commissions.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[var(--xq-text-muted)]">
+                暂无分销佣金明细
               </div>
+            ) : (
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-elevated)]/60 text-[var(--xq-text-muted)]">
-                    <th className="px-4 py-2.5 font-medium">合作方</th>
-                    <th className="px-4 py-2.5 font-medium">订单金额</th>
+                    <th className="px-4 py-2.5 font-medium">合作方 / 订单</th>
+                    <th className="px-4 py-2.5 font-medium">订单实付</th>
                     <th className="px-4 py-2.5 font-medium">归因佣金</th>
+                    <th className="px-4 py-2.5 font-medium">时间</th>
                     <th className="px-4 py-2.5 font-medium">状态</th>
+                    <th className="px-4 py-2.5 font-medium text-right">结算操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--xq-border)]">
-                  {commissions.slice(0, 30).map((cm) => {
+                  {commissions.map((cm) => {
                     const badge = commissionStatusBadge(cm.status);
                     return (
                       <tr
                         key={cm.id}
                         className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors"
                       >
-                        <td className="px-4 py-2.5 font-mono-num font-medium text-[var(--xq-text-primary)]">
-                          {cm.partnerCode}
+                        <td className="px-4 py-2.5">
+                          <div className="font-mono-num font-medium text-[var(--xq-text-primary)]">
+                            {cm.partnerCode}
+                          </div>
+                          <div className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                            订单 {truncateId(cm.orderId, 8, 4)}
+                          </div>
                         </td>
                         <td className="px-4 py-2.5 font-mono-num text-[var(--xq-text-secondary)]">
                           {centsToYuan(cm.orderAmountCents)}
                         </td>
-                        <td className="px-4 py-2.5 font-mono-num font-semibold text-[var(--xq-accent)]">
-                          {centsToYuan(cm.commissionCents)}
+                        <td className="px-4 py-2.5 font-mono-num">
+                          <span className="font-semibold text-[var(--xq-accent)]">
+                            {centsToYuan(cm.commissionCents)}
+                          </span>
+                          <span className="ml-1 text-[11px] text-[var(--xq-text-muted)]">
+                            ({(cm.commissionBps / 100).toFixed(1)}%)
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                          <div>产：{formatDateTime(cm.createdAt)}</div>
+                          {cm.settledAt && <div>结：{formatDateTime(cm.settledAt)}</div>}
                         </td>
                         <td className="px-4 py-2.5">
                           <span
@@ -963,13 +1300,37 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                             {badge.label}
                           </span>
                         </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {cm.status === 'pending' ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={updatingCommissionId === cm.id}
+                                onClick={() => requestCommissionStatusUpdate(cm, 'settled')}
+                                className="rounded-md border border-[var(--xq-jade)]/40 bg-[var(--xq-jade-soft)] px-2 py-1 text-[11px] font-medium text-[var(--xq-jade)] hover:brightness-110 cursor-pointer disabled:opacity-50"
+                              >
+                                标记已结算
+                              </button>
+                              <button
+                                type="button"
+                                disabled={updatingCommissionId === cm.id}
+                                onClick={() => requestCommissionStatusUpdate(cm, 'reversed')}
+                                className="rounded-md border border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] px-2 py-1 text-[11px] font-medium text-[var(--xq-crimson)] hover:brightness-110 cursor-pointer disabled:opacity-50"
+                              >
+                                作废
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-[var(--xq-text-muted)]">—</span>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
@@ -985,7 +1346,7 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
                 会员到期温和站内信扫描
               </h3>
               <p className="leading-relaxed text-[var(--xq-text-secondary)]">
-                扫描 7 天内即将到期的试用与付费会员（自动跳过终身版），按「试用剩 2 天 / 会员剩 7、3、1 天」发送无弹窗温和站内信，内置幂等去重，可随时手动触发或接入每日 Cron。
+                扫描 7 天内即将到期的试用与付费会员（自动跳过终身版），按「试用剩 2 天 / 会员剩 7、3、1 天」发送无弹窗温和站内信与微信订阅消息，内置幂等去重，可随时手动触发或接入每日 Cron。
               </p>
             </div>
           </div>
@@ -994,7 +1355,7 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
             <button
               type="button"
               disabled={loading}
-              onClick={() => void handleRunReminders()}
+              onClick={requestRunReminders}
               className={PRIMARY_BTN_CLS}
             >
               <BellRing className="h-3.5 w-3.5" />
@@ -1003,11 +1364,22 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
 
             {reminderStats && (
               <div className="rounded-lg border border-[var(--xq-jade)]/35 bg-[var(--xq-jade-soft)] px-3 py-1.5 text-xs font-medium text-[var(--xq-jade)]">
-                最近执行：扫描 {reminderStats.scannedUsers} 人，新发送 {reminderStats.sentMessages} 条提醒
+                最近执行：扫描 {reminderStats.scannedUsers} 人，站内信 {reminderStats.sentMessages} 条
+                {typeof reminderStats.weappSent === 'number'
+                  ? `，微信订阅消息 ${reminderStats.weappSent} 条`
+                  : ''}
               </div>
             )}
           </div>
         </div>
+      )}
+
+      {confirmState && (
+        <ConfirmDialog
+          {...confirmState}
+          loading={confirmLoading}
+          onCancel={() => !confirmLoading && setConfirmState(null)}
+        />
       )}
     </div>
   );
