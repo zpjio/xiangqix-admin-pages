@@ -4,6 +4,7 @@ import {
   REDEEM_ALPHABET,
   aggregateCodeBatches,
   buildCodesCsv,
+  calculateAdminGrantPreview,
   calculateEntitlementExtension,
   classifyAuditRisk,
   filterAuditLogs,
@@ -360,4 +361,29 @@ test('getRedeemCodeStatus prioritizes revoked > exhausted > expired > active', (
   assert.equal(getRedeemCodeStatus({ ...base, expiresAt: now - 1 }, now), 'expired');
   assert.equal(getRedeemCodeStatus({ ...base, usedCount: 1 }, now), 'exhausted');
   assert.equal(getRedeemCodeStatus({ ...base, revokedAt: now - 5 }, now), 'revoked');
+});
+
+test('calculateAdminGrantPreview guards lifetime members and computes upgrade carryover', () => {
+  const now = 1_700_000_000_000;
+  const dayMs = 86_400_000;
+
+  // Existing lifetime member_yearly cannot be extended
+  const blocked = calculateAdminGrantPreview('member_yearly', null, 'member_yearly', 365, now);
+  assert.equal(blocked.mode, 'already_lifetime');
+
+  // Granting lifetime to a free user
+  const life = calculateAdminGrantPreview('free', null, 'member_yearly', null, now);
+  assert.equal(life.mode, 'grant_lifetime');
+  assert.equal(life.endsAt, null);
+
+  // Same-tier stacking
+  const stack = calculateAdminGrantPreview('member', now + 10 * dayMs, 'member', 30, now);
+  assert.equal(stack.mode, 'stack');
+  assert.equal(stack.endsAt, now + 40 * dayMs);
+
+  // Cross-tier upgrade member -> member_yearly carries over 50% remaining days
+  const upgrade = calculateAdminGrantPreview('member', now + 20 * dayMs, 'member_yearly', 365, now);
+  assert.equal(upgrade.mode, 'upgrade_carryover');
+  assert.equal(upgrade.carryoverDays, 10);
+  assert.equal(upgrade.endsAt, now + 375 * dayMs);
 });

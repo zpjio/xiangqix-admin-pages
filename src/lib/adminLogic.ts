@@ -45,6 +45,77 @@ export function calculateEntitlementExtension(
   };
 }
 
+export interface AdminGrantPreviewResult {
+  mode: 'already_lifetime' | 'grant_lifetime' | 'stack' | 'upgrade_carryover' | 'activate';
+  endsAt: number | null;
+  addedDays: number | null;
+  carryoverDays: number;
+}
+
+/**
+ * Mirrors backend `grant_user_entitlement` stacking, lifetime guard, and 50% member->member_yearly carryover.
+ */
+export function calculateAdminGrantPreview(
+  currentPlanCode: 'free' | 'member' | 'member_yearly',
+  currentExpiresAt: number | null | undefined,
+  targetPlanCode: 'member' | 'member_yearly',
+  durationDays: number | null,
+  now: number = Date.now(),
+): AdminGrantPreviewResult {
+  const isCurrentLifetime =
+    currentPlanCode !== 'free' && (currentExpiresAt === null || currentExpiresAt === undefined);
+  const blockedByLifetime =
+    isCurrentLifetime && (currentPlanCode === 'member_yearly' || currentPlanCode === targetPlanCode);
+
+  if (blockedByLifetime) {
+    return {
+      mode: 'already_lifetime',
+      endsAt: null,
+      addedDays: null,
+      carryoverDays: 0,
+    };
+  }
+
+  if (durationDays === null) {
+    return {
+      mode: 'grant_lifetime',
+      endsAt: null,
+      addedDays: null,
+      carryoverDays: 0,
+    };
+  }
+
+  const safeDays = Math.max(1, Math.min(36500, Math.floor(durationDays)));
+  const hasActiveExpiry = typeof currentExpiresAt === 'number' && currentExpiresAt > now;
+
+  if (hasActiveExpiry && currentPlanCode === targetPlanCode) {
+    return {
+      mode: 'stack',
+      endsAt: currentExpiresAt + safeDays * DAY_MS,
+      addedDays: safeDays,
+      carryoverDays: 0,
+    };
+  }
+
+  if (hasActiveExpiry && currentPlanCode === 'member' && targetPlanCode === 'member_yearly') {
+    const halfMs = Math.floor((currentExpiresAt - now) / 2);
+    const carryoverDays = Math.floor(halfMs / DAY_MS);
+    return {
+      mode: 'upgrade_carryover',
+      endsAt: now + halfMs + safeDays * DAY_MS,
+      addedDays: safeDays,
+      carryoverDays,
+    };
+  }
+
+  return {
+    mode: 'activate',
+    endsAt: now + safeDays * DAY_MS,
+    addedDays: safeDays,
+    carryoverDays: 0,
+  };
+}
+
 /**
  * Normalizes user-entered redeem code string into canonical uppercase XQX-XXXX-XXXX-XXXX format.
  */

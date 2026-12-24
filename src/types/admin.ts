@@ -216,12 +216,37 @@ export interface UserIdentity {
   providerUid: string;
 }
 
+export type AdminUserPlanFilter =
+  | ''
+  | 'member'
+  | 'member_only'
+  | 'member_yearly'
+  | 'lifetime'
+  | 'expiring_soon'
+  | 'free';
+
+export type AdminUserSort =
+  | 'created_desc'
+  | 'expires_asc'
+  | 'games_desc'
+  | 'devices_desc';
+
+export interface AdminUsersStats {
+  totalUsers: number;
+  activeMembers: number;
+  yearlyMembers: number;
+  lifetimeMembers: number;
+  expiringSoonMembers: number;
+  bannedUsers: number;
+}
+
 export interface AdminUserSummary {
   userId: string;
   nickname: string;
   identities: UserIdentity[];
   planCode: PlanCode;
   planExpiresAt: number | null;
+  creditsBalance?: number;
   syncedGamesCount: number;
   totalSyncBytes: number;
   activeDevicesCount: number;
@@ -230,13 +255,31 @@ export interface AdminUserSummary {
   syncSeq?: number;
 }
 
+export interface AdminUsersListResponse {
+  total: number;
+  stats?: AdminUsersStats;
+  users: AdminUserSummary[];
+}
+
+export interface AdminAdjustCreditsPayload {
+  delta: number;
+  reason: string;
+  refId?: string;
+}
+
+export interface AdminAdjustCreditsResponse {
+  userId: string;
+  delta: number;
+  balanceAfter: number;
+}
+
 export interface UserEntitlement {
   id: string;
   planCode: PlanCode;
-  source: 'admin_grant' | 'redeem_code' | 'purchase' | string;
+  source: 'admin' | 'admin_grant' | 'redeem' | 'redeem_code' | 'purchase' | 'billing' | 'referral' | string;
   sourceRef?: string | null;
   startsAt: number;
-  endsAt: number;
+  endsAt: number | null;
   active: boolean;
 }
 

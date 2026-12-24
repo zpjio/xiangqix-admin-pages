@@ -6,7 +6,10 @@ import type {
   AdminBroadcastPayload,
   AdminDirectMessagePayload,
   AdminMessageCampaign,
+  AdminAdjustCreditsPayload,
+  AdminAdjustCreditsResponse,
   AdminUserSummary,
+  AdminUsersListResponse,
   AuditLogEntry,
   BatchImportTrainingPuzzlesResponse,
   BatchPreviewTrainingPuzzlesResponse,
@@ -54,13 +57,25 @@ export interface AdminApiClient {
   login(token: string): Promise<{ sessionToken: string; accessMode: string }>;
   logout(): Promise<void>;
   getOverview(): Promise<OverviewResponse>;
-  getUsers(params: { q?: string; plan?: string; status?: string }): Promise<{ users: AdminUserSummary[] }>;
+  getUsers(params: {
+    q?: string;
+    plan?: string;
+    status?: string;
+    sort?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<AdminUsersListResponse>;
   getUserDetail(userId: string): Promise<UserDetailResponse>;
   updateUserStatus(userId: string, status: UserStatus): Promise<void>;
+  updateUserNickname(userId: string, nickname: string): Promise<void>;
   grantEntitlement(
     userId: string,
-    payload: { planCode: PlanCode; durationDays: number; note?: string },
+    payload: { planCode: PlanCode; durationDays: number | null; note?: string },
   ): Promise<void>;
+  adjustUserCredits(
+    userId: string,
+    payload: AdminAdjustCreditsPayload,
+  ): Promise<AdminAdjustCreditsResponse>;
   revokeEntitlement(userId: string, entitlementId: string): Promise<void>;
   kickSession(userId: string, sessionId: string): Promise<void>;
   generateRedeemCodes(payload: GenerateCodesPayload): Promise<GenerateCodesResponse>;
@@ -255,13 +270,23 @@ export class LiveAdminApiClient implements AdminApiClient {
     return this.request<OverviewResponse>('/v1/admin/overview');
   }
 
-  getUsers(params: { q?: string; plan?: string; status?: string }) {
+  getUsers(params: {
+    q?: string;
+    plan?: string;
+    status?: string;
+    sort?: string;
+    limit?: number;
+    offset?: number;
+  }) {
     const sp = new URLSearchParams();
     if (params.q) sp.set('q', params.q);
     if (params.plan) sp.set('plan', params.plan);
     if (params.status) sp.set('status', params.status);
+    if (params.sort) sp.set('sort', params.sort);
+    if (params.limit != null) sp.set('limit', String(params.limit));
+    if (params.offset != null) sp.set('offset', String(params.offset));
     const qs = sp.toString();
-    return this.request<{ users: AdminUserSummary[] }>(`/v1/admin/users${qs ? `?${qs}` : ''}`);
+    return this.request<AdminUsersListResponse>(`/v1/admin/users${qs ? `?${qs}` : ''}`);
   }
 
   getUserDetail(userId: string) {
@@ -275,14 +300,31 @@ export class LiveAdminApiClient implements AdminApiClient {
     });
   }
 
+  async updateUserNickname(userId: string, nickname: string) {
+    await this.request(`/v1/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ nickname }),
+    });
+  }
+
   async grantEntitlement(
     userId: string,
-    payload: { planCode: PlanCode; durationDays: number; note?: string },
+    payload: { planCode: PlanCode; durationDays: number | null; note?: string },
   ) {
     await this.request(`/v1/admin/users/${encodeURIComponent(userId)}/entitlements`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  }
+
+  adjustUserCredits(userId: string, payload: AdminAdjustCreditsPayload) {
+    return this.request<AdminAdjustCreditsResponse>(
+      `/v1/admin/users/${encodeURIComponent(userId)}/credits`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
   }
 
   async revokeEntitlement(userId: string, entitlementId: string) {

@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Check, Cloud, Copy, Gift, Search, ShieldBan, ShieldCheck, Smartphone, X } from 'lucide-react';
-import { calculateEntitlementExtension } from '../lib/adminLogic';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
+  Coins,
+  Copy,
+  Gift,
+  Pencil,
+  RefreshCw,
+  Search,
+  ShieldBan,
+  ShieldCheck,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import { calculateAdminGrantPreview } from '../lib/adminLogic';
 import {
   formatBytes,
   formatDateShort,
@@ -11,7 +26,14 @@ import {
   truncateId,
 } from '../lib/format';
 import type { AdminApiClient } from '../services/adminApi';
-import type { AdminUserSummary, ToastItem, UserDetailResponse } from '../types/admin';
+import type {
+  AdminUserPlanFilter,
+  AdminUserSort,
+  AdminUserSummary,
+  AdminUsersStats,
+  ToastItem,
+  UserDetailResponse,
+} from '../types/admin';
 import { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 import { ResponsiveDrawer } from './ResponsiveDrawer';
 
@@ -28,6 +50,48 @@ interface UsersViewProps {
   onDataMutated: () => void;
 }
 
+const PAGE_SIZE = 50;
+
+const PLAN_FILTER_OPTIONS: Array<{ val: AdminUserPlanFilter; label: string }> = [
+  { val: '', label: '全部等级' },
+  { val: 'member', label: '全部会员' },
+  { val: 'member_only', label: '月/季卡' },
+  { val: 'member_yearly', label: '年卡/终身' },
+  { val: 'lifetime', label: '永久会员' },
+  { val: 'expiring_soon', label: '7天到期' },
+  { val: 'free', label: '免费' },
+];
+
+const SORT_OPTIONS: Array<{ val: AdminUserSort; label: string }> = [
+  { val: 'created_desc', label: '按注册时间（最新）' },
+  { val: 'expires_asc', label: '按到期时间（最快）' },
+  { val: 'games_desc', label: '按云棋谱数（最多）' },
+  { val: 'devices_desc', label: '按在线设备（最多）' },
+];
+
+function formatEntitlementSource(source: string): string {
+  switch (source) {
+    case 'admin':
+    case 'admin_grant':
+      return '管理员赠送';
+    case 'redeem':
+    case 'redeem_code':
+      return '兑换码核销';
+    case 'purchase':
+    case 'billing':
+    case 'wechat':
+    case 'alipay':
+    case 'iap':
+      return '订单购买';
+    case 'referral':
+      return '邀请奖励';
+    case 'trial':
+      return '试用赠送';
+    default:
+      return source;
+  }
+}
+
 export function UsersView({
   api,
   refreshSignal,
@@ -40,10 +104,16 @@ export function UsersView({
   onNotify,
   onDataMutated,
 }: UsersViewProps) {
-  const [query, setQuery] = useState('');
+  const [queryInput, setQueryInput] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [planFilter, setPlanFilter] = useState<string>(initialPlanFilter || '');
   const [statusFilter, setStatusFilter] = useState<string>(initialStatusFilter || '');
+  const [sortBy, setSortBy] = useState<AdminUserSort>('created_desc');
+  const [page, setPage] = useState(1);
+
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [stats, setStats] = useState<AdminUsersStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,15 +123,43 @@ export function UsersView({
   const [detailLoading, setDetailLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // Inline Nickname Edit inside Detail Drawer
+  const [editingNickname, setEditingNickname] = useState(false);
+  const [nicknameDraft, setNicknameDraft] = useState('');
+  const [nicknameSaving, setNicknameSaving] = useState(false);
+
+  // Inline AI Credits Adjustment inside Detail Drawer
+  const [creditsPanelOpen, setCreditsPanelOpen] = useState(false);
+  const [creditsDelta, setCreditsDelta] = useState<number>(100);
+  const [creditsReason, setCreditsReason] = useState('');
+  const [creditsSubmitting, setCreditsSubmitting] = useState(false);
+
   // Grant Modal
   const [grantTarget, setGrantTarget] = useState<AdminUserSummary | null>(null);
+  const [grantPlanCode, setGrantPlanCode] = useState<'member' | 'member_yearly'>('member_yearly');
+  const [grantLifetime, setGrantLifetime] = useState(false);
   const [grantDays, setGrantDays] = useState<number>(365);
   const [grantNote, setGrantNote] = useState('');
   const [grantSubmitting, setGrantSubmitting] = useState(false);
 
   // Confirm Dialog
-  const [confirmState, setConfirmState] = useState<Omit<ConfirmDialogProps, 'onCancel'> | null>(null);
+  const [confirmState, setConfirmState] = useState<Omit<ConfirmDialogProps, 'onCancel'> | null>(
+    null,
+  );
   const [confirmLoading, setConfirmLoading] = useState(false);
+
+  // Debounce search input (300ms)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(queryInput.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [queryInput]);
+
+  // Reset to page 1 when filters/search/sort change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedQuery, planFilter, statusFilter, sortBy]);
 
   useEffect(() => {
     let applied = false;
@@ -74,6 +172,7 @@ export function UsersView({
       applied = true;
     }
     if (applied) {
+      setPage(1);
       onClearInitialFilters?.();
     }
   }, [initialStatusFilter, initialPlanFilter, onClearInitialFilters]);
@@ -94,17 +193,24 @@ export function UsersView({
     setError(null);
     try {
       const res = await api.getUsers({
-        q: query.trim() || undefined,
+        q: debouncedQuery || undefined,
         plan: planFilter || undefined,
         status: statusFilter || undefined,
+        sort: sortBy,
+        limit: PAGE_SIZE,
+        offset: (page - 1) * PAGE_SIZE,
       });
       setUsers(res.users || []);
+      setTotal(typeof res.total === 'number' ? res.total : (res.users || []).length);
+      if (res.stats) {
+        setStats(res.stats);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载用户列表失败');
     } finally {
       setLoading(false);
     }
-  }, [api, query, planFilter, statusFilter]);
+  }, [api, debouncedQuery, planFilter, statusFilter, sortBy, page]);
 
   useEffect(() => {
     loadUsers();
@@ -127,9 +233,14 @@ export function UsersView({
 
   useEffect(() => {
     if (selectedUserId) {
+      setEditingNickname(false);
+      setCreditsPanelOpen(false);
+      setCreditsReason('');
       loadUserDetail(selectedUserId);
     } else {
       setDetail(null);
+      setEditingNickname(false);
+      setCreditsPanelOpen(false);
     }
   }, [selectedUserId, loadUserDetail]);
 
@@ -139,6 +250,20 @@ export function UsersView({
       onClearExternalUser?.();
     }
   }, [externalOpenUserId, onClearExternalUser]);
+
+  const openGrantModal = (u: AdminUserSummary) => {
+    setGrantTarget(u);
+    // Default to matching tier if currently on member, otherwise Pro 年卡
+    if (u.planCode === 'member') {
+      setGrantPlanCode('member');
+      setGrantDays(30);
+    } else {
+      setGrantPlanCode('member_yearly');
+      setGrantDays(365);
+    }
+    setGrantLifetime(false);
+    setGrantNote('');
+  };
 
   const handleCopy = async (text: string) => {
     try {
@@ -153,18 +278,25 @@ export function UsersView({
   const handleGrantSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!grantTarget) return;
-    if (!Number.isFinite(grantDays) || grantDays < 1 || grantDays > 36500) {
+    if (!grantLifetime && (!Number.isFinite(grantDays) || grantDays < 1 || grantDays > 36500)) {
       onNotify('请输入 1 至 36500 之间的有效会员天数', 'error');
       return;
     }
     setGrantSubmitting(true);
     try {
+      const durationDays = grantLifetime ? null : Math.floor(grantDays);
       await api.grantEntitlement(grantTarget.userId, {
-        planCode: 'member',
-        durationDays: Math.floor(grantDays),
+        planCode: grantPlanCode,
+        durationDays,
         note: grantNote.trim() || undefined,
       });
-      onNotify(`已为用户「${grantTarget.nickname}」顺延 ${Math.floor(grantDays)} 天会员权益`, 'success');
+      const planLabel = grantPlanCode === 'member_yearly' ? 'Pro 年卡/终身' : 'Pro 月/季卡';
+      onNotify(
+        durationDays === null
+          ? `已为用户「${grantTarget.nickname}」开通永久 ${planLabel} 权益`
+          : `已为用户「${grantTarget.nickname}」开通/顺延 ${durationDays} 天 ${planLabel}`,
+        'success',
+      );
       const targetUid = grantTarget.userId;
       setGrantTarget(null);
       setGrantNote('');
@@ -177,6 +309,63 @@ export function UsersView({
       onNotify(err instanceof Error ? err.message : '赠送会员失败', 'error');
     } finally {
       setGrantSubmitting(false);
+    }
+  };
+
+  const handleSaveNickname = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!detail) return;
+    const clean = nicknameDraft.trim();
+    if (!clean || clean.length > 32) {
+      onNotify('昵称长度需在 1 ~ 32 个字符之间', 'error');
+      return;
+    }
+    if (clean === detail.user.nickname) {
+      setEditingNickname(false);
+      return;
+    }
+    setNicknameSaving(true);
+    try {
+      await api.updateUserNickname(detail.user.userId, clean);
+      onNotify(`已将用户昵称更新为「${clean}」`, 'success');
+      setEditingNickname(false);
+      await Promise.all([loadUsers(), loadUserDetail(detail.user.userId)]);
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新昵称失败', 'error');
+    } finally {
+      setNicknameSaving(false);
+    }
+  };
+
+  const handleAdjustCredits = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!detail) return;
+    const delta = Math.trunc(creditsDelta);
+    if (!Number.isFinite(delta) || delta === 0) {
+      onNotify('积分变动值不能为 0', 'error');
+      return;
+    }
+    const reason = creditsReason.trim();
+    if (!reason || reason.length > 120) {
+      onNotify('请填写 1 ~ 120 字的变动原因（将写入审计日志）', 'error');
+      return;
+    }
+    setCreditsSubmitting(true);
+    try {
+      const res = await api.adjustUserCredits(detail.user.userId, { delta, reason });
+      onNotify(
+        `已为「${detail.user.nickname}」${delta > 0 ? `增加 ${delta}` : `扣减 ${Math.abs(delta)}`} 积分，当前余额 ${res.balanceAfter}`,
+        'success',
+      );
+      setCreditsReason('');
+      setCreditsPanelOpen(false);
+      await Promise.all([loadUsers(), loadUserDetail(detail.user.userId)]);
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '调整积分失败', 'error');
+    } finally {
+      setCreditsSubmitting(false);
     }
   };
 
@@ -300,7 +489,9 @@ export function UsersView({
       return (
         <div>
           <div className="text-[12px] font-semibold text-[var(--xq-accent)]">{planLabel}</div>
-          <div className="font-mono-num text-[11px] mt-0.5 text-emerald-400 font-medium">永久有效</div>
+          <div className="font-mono-num text-[11px] mt-0.5 text-[var(--xq-jade)] font-medium">
+            永久有效
+          </div>
         </div>
       );
     }
@@ -322,19 +513,170 @@ export function UsersView({
   };
 
   const grantPreview = grantTarget
-    ? calculateEntitlementExtension(grantTarget.planExpiresAt, Number.isFinite(grantDays) ? grantDays : 1)
+    ? calculateAdminGrantPreview(
+        grantTarget.planCode,
+        grantTarget.planExpiresAt,
+        grantPlanCode,
+        grantLifetime ? null : Number.isFinite(grantDays) ? grantDays : 1,
+      )
     : null;
 
-  const hasFilters = Boolean(query.trim() || planFilter || statusFilter);
+  const hasFilters = Boolean(queryInput.trim() || planFilter || statusFilter || sortBy !== 'created_desc');
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const renderPagination = () => {
+    if (total <= PAGE_SIZE && page === 1) return null;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-4 py-2.5 text-[12px]">
+        <span className="font-mono-num text-[var(--xq-text-muted)]">
+          第 {page} / {totalPages} 页 · 共 {total} 位用户（每页 {PAGE_SIZE} 条）
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={page <= 1 || loading}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            <span>上一页</span>
+          </button>
+          <button
+            type="button"
+            disabled={page >= totalPages || loading}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40"
+          >
+            <span>下一页</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4">
-      {/* Search & Segmented Filter Toolbar */}
+      {/* Compact Global KPI & Quick-Filter Strip */}
+      {stats && (
+        <section aria-label="用户与会员概览指标" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setPlanFilter('');
+              setStatusFilter('');
+              setSortBy('created_desc');
+            }}
+            className={`rounded-xl border p-3 text-left transition-colors ${
+              !planFilter && !statusFilter
+                ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)]'
+                : 'border-[var(--xq-border)] bg-[var(--xq-bg-surface)] hover:border-[var(--xq-border-strong)]'
+            }`}
+          >
+            <div className="text-[11px] text-[var(--xq-text-muted)]">注册总用户</div>
+            <div className="mt-1 font-mono-num text-[20px] font-semibold text-[var(--xq-text-primary)]">
+              {stats.totalUsers}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPlanFilter('member');
+              setStatusFilter('');
+            }}
+            className={`rounded-xl border p-3 text-left transition-colors ${
+              planFilter === 'member'
+                ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)]'
+                : 'border-[var(--xq-border)] bg-[var(--xq-bg-surface)] hover:border-[var(--xq-border-strong)]'
+            }`}
+          >
+            <div className="text-[11px] text-[var(--xq-text-muted)]">当前活跃会员</div>
+            <div className="mt-1 font-mono-num text-[20px] font-semibold text-[var(--xq-accent)]">
+              {stats.activeMembers}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPlanFilter('member_yearly');
+              setStatusFilter('');
+            }}
+            className={`rounded-xl border p-3 text-left transition-colors ${
+              planFilter === 'member_yearly'
+                ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)]'
+                : 'border-[var(--xq-border)] bg-[var(--xq-bg-surface)] hover:border-[var(--xq-border-strong)]'
+            }`}
+          >
+            <div className="text-[11px] text-[var(--xq-text-muted)]">Pro 年卡 / 终身</div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="font-mono-num text-[20px] font-semibold text-[var(--xq-jade)]">
+                {stats.yearlyMembers}
+              </span>
+              {stats.lifetimeMembers > 0 && (
+                <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                  含永久 {stats.lifetimeMembers}
+                </span>
+              )}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPlanFilter('expiring_soon');
+              setStatusFilter('');
+              setSortBy('expires_asc');
+            }}
+            className={`rounded-xl border p-3 text-left transition-colors ${
+              planFilter === 'expiring_soon'
+                ? 'border-[var(--xq-amber)] bg-[var(--xq-amber)]/10'
+                : 'border-[var(--xq-border)] bg-[var(--xq-bg-surface)] hover:border-[var(--xq-border-strong)]'
+            }`}
+          >
+            <div className="text-[11px] text-[var(--xq-text-muted)]">7天内即将到期</div>
+            <div
+              className={`mt-1 font-mono-num text-[20px] font-semibold ${
+                stats.expiringSoonMembers > 0
+                  ? 'text-[var(--xq-amber)]'
+                  : 'text-[var(--xq-text-primary)]'
+              }`}
+            >
+              {stats.expiringSoonMembers}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPlanFilter('');
+              setStatusFilter('banned');
+            }}
+            className={`col-span-2 sm:col-span-1 rounded-xl border p-3 text-left transition-colors ${
+              statusFilter === 'banned'
+                ? 'border-[var(--xq-crimson)] bg-[var(--xq-crimson-soft)]'
+                : 'border-[var(--xq-border)] bg-[var(--xq-bg-surface)] hover:border-[var(--xq-border-strong)]'
+            }`}
+          >
+            <div className="text-[11px] text-[var(--xq-text-muted)]">已封禁账号</div>
+            <div
+              className={`mt-1 font-mono-num text-[20px] font-semibold ${
+                stats.bannedUsers > 0 ? 'text-[var(--xq-crimson)]' : 'text-[var(--xq-text-primary)]'
+              }`}
+            >
+              {stats.bannedUsers}
+            </div>
+          </button>
+        </section>
+      )}
+
+      {/* Search, Plan/Status Filter & Sort Toolbar */}
       <section
         aria-label="用户筛选工具栏"
         className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-3.5 sm:p-4 space-y-3"
       >
-        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
           <div className="relative flex-1 min-w-0">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--xq-text-muted)]"
@@ -342,16 +684,25 @@ export function UsersView({
             />
             <input
               type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              value={queryInput}
+              onChange={(e) => setQueryInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  setDebouncedQuery(queryInput.trim());
+                }
+              }}
               aria-label="搜索用户昵称、邮箱、OpenID 或 UUID"
-              placeholder="搜索昵称 / 邮箱 / 微信 OpenID / UUID"
+              placeholder="搜索昵称 / 邮箱 / 微信 OpenID / UUID（回车立即搜索）"
               className="w-full min-h-[42px] md:min-h-[38px] rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-9 pr-8 py-2 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
             />
-            {query && (
+            {queryInput && (
               <button
                 type="button"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQueryInput('');
+                  setDebouncedQuery('');
+                }}
                 aria-label="清空搜索关键词"
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]"
               >
@@ -360,38 +711,12 @@ export function UsersView({
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
-            {/* Plan segmented filter */}
-            <div
-              role="group"
-              aria-label="按会员等级筛选"
-              className="grid grid-cols-3 sm:inline-flex w-full sm:w-auto rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5"
-            >
-              {[
-                { val: '', label: '全部等级' },
-                { val: 'member', label: '会员' },
-                { val: 'free', label: '免费' },
-              ].map((opt) => (
-                <button
-                  key={opt.val || 'all'}
-                  type="button"
-                  onClick={() => setPlanFilter(opt.val)}
-                  className={`min-h-[36px] sm:min-h-[34px] rounded-md px-3 text-[12px] font-medium transition-colors whitespace-nowrap ${
-                    planFilter === opt.val
-                      ? 'bg-[var(--xq-bg-surface)] text-[var(--xq-accent)] border border-[var(--xq-border)]'
-                      : 'text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
+          <div className="flex flex-wrap items-center gap-2">
             {/* Status segmented filter */}
             <div
               role="group"
               aria-label="按账号状态筛选"
-              className="grid grid-cols-3 sm:inline-flex w-full sm:w-auto rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5"
+              className="inline-flex rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5"
             >
               {[
                 { val: '', label: '全部状态' },
@@ -402,7 +727,7 @@ export function UsersView({
                   key={opt.val || 'all'}
                   type="button"
                   onClick={() => setStatusFilter(opt.val)}
-                  className={`min-h-[36px] sm:min-h-[34px] rounded-md px-3 text-[12px] font-medium transition-colors whitespace-nowrap ${
+                  className={`min-h-[34px] rounded-md px-2.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
                     statusFilter === opt.val
                       ? 'bg-[var(--xq-bg-surface)] text-[var(--xq-accent)] border border-[var(--xq-border)]'
                       : 'text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
@@ -413,25 +738,71 @@ export function UsersView({
               ))}
             </div>
 
+            {/* Sort selector */}
+            <select
+              aria-label="排序方式"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as AdminUserSort)}
+              className="min-h-[36px] rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.val} value={opt.val}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={loadUsers}
+              disabled={loading}
+              aria-label="刷新用户列表"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>刷新</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Plan filter pills row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--xq-border)]/70">
+          <div role="group" aria-label="按会员等级筛选" className="flex flex-wrap items-center gap-1.5">
+            {PLAN_FILTER_OPTIONS.map((opt) => (
+              <button
+                key={opt.val || 'all'}
+                type="button"
+                onClick={() => setPlanFilter(opt.val)}
+                className={`min-h-[30px] rounded-md px-2.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
+                  planFilter === opt.val
+                    ? 'border border-[var(--xq-accent)] bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]'
+                    : 'border border-transparent bg-[var(--xq-bg-canvas)] text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
             {hasFilters && (
               <button
                 type="button"
                 onClick={() => {
-                  setQuery('');
+                  setQueryInput('');
+                  setDebouncedQuery('');
                   setPlanFilter('');
                   setStatusFilter('');
+                  setSortBy('created_desc');
                 }}
-                className="min-h-[34px] px-2.5 text-[12px] text-[var(--xq-text-muted)] hover:text-[var(--xq-accent)] transition-colors whitespace-nowrap"
+                className="min-h-[30px] px-2 text-[12px] text-[var(--xq-text-muted)] hover:text-[var(--xq-accent)] transition-colors whitespace-nowrap"
               >
                 重置筛选
               </button>
             )}
           </div>
-        </div>
 
-        <div className="flex items-center justify-between text-[12px] text-[var(--xq-text-muted)]">
-          <span className="font-mono-num">共匹配 {users.length} 位注册用户</span>
-          <span className="hidden md:inline">点击任意用户行可在右侧展开连续风控抽屉</span>
+          <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+            共匹配 {total} 位用户
+            {totalPages > 1 ? ` · 第 ${page}/${totalPages} 页` : ''}
+          </span>
         </div>
       </section>
 
@@ -462,7 +833,7 @@ export function UsersView({
                   <th className="py-2.5 px-4 text-left font-medium">用户昵称 / UUID</th>
                   <th className="py-2.5 px-3 text-left font-medium">绑定身份</th>
                   <th className="py-2.5 px-3 text-left font-medium">会员方案 / 到期</th>
-                  <th className="py-2.5 px-3 text-right font-medium">云棋谱 / 存储</th>
+                  <th className="py-2.5 px-3 text-right font-medium">云棋谱 / AI 积分</th>
                   <th className="py-2.5 px-3 text-right font-medium">在线设备</th>
                   <th className="py-2.5 px-3 text-left font-medium">状态</th>
                   <th className="py-2.5 px-3 text-left font-medium">注册时间</th>
@@ -487,6 +858,7 @@ export function UsersView({
                 ) : (
                   users.map((u) => {
                     const isSelected = selectedUserId === u.userId;
+                    const credits = u.creditsBalance ?? 0;
                     return (
                       <tr
                         key={u.userId}
@@ -540,9 +912,11 @@ export function UsersView({
                         </td>
                         <td className="py-2.5 px-3">{renderPlanSummary(u)}</td>
                         <td className="py-2.5 px-3 text-right font-mono-num">
-                          <div className="text-[var(--xq-text-primary)]">{u.syncedGamesCount} 局</div>
+                          <div className="text-[var(--xq-text-primary)]">
+                            {u.syncedGamesCount} 局 · {formatBytes(u.totalSyncBytes)}
+                          </div>
                           <div className="text-[11px] text-[var(--xq-text-muted)]">
-                            {formatBytes(u.totalSyncBytes)}
+                            AI 积分 {credits}
                           </div>
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono-num text-[var(--xq-text-secondary)]">
@@ -569,11 +943,7 @@ export function UsersView({
                           <div className="inline-flex items-center justify-end gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                setGrantTarget(u);
-                                setGrantDays(365);
-                                setGrantNote('');
-                              }}
+                              onClick={() => openGrantModal(u)}
                               aria-label={`为 ${u.nickname} 赠送会员`}
                               className="rounded-md border border-[var(--xq-jade)]/40 bg-[var(--xq-jade-soft)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--xq-jade)] hover:brightness-110 whitespace-nowrap"
                             >
@@ -650,12 +1020,11 @@ export function UsersView({
                   <div className="text-right shrink-0">{renderPlanSummary(u)}</div>
                 </div>
 
-                {/* Unboxed metadata row without trailing wrap dot */}
                 <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--xq-text-secondary)] font-mono-num">
                   <div className="flex items-center gap-x-1.5 min-w-0 truncate">
-                    <span>{u.syncedGamesCount} 局棋谱</span>
+                    <span>{u.syncedGamesCount} 局</span>
                     <span className="text-[var(--xq-text-muted)]">·</span>
-                    <span>{formatBytes(u.totalSyncBytes)}</span>
+                    <span>积分 {u.creditsBalance ?? 0}</span>
                     <span className="text-[var(--xq-text-muted)]">·</span>
                     <span>在线 {u.activeDevicesCount} 台</span>
                   </div>
@@ -675,11 +1044,7 @@ export function UsersView({
                 <div className="grid grid-cols-3 gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setGrantTarget(u);
-                      setGrantDays(365);
-                      setGrantNote('');
-                    }}
+                    onClick={() => openGrantModal(u)}
                     className="min-h-[44px] rounded-lg border border-[var(--xq-jade)]/40 bg-[var(--xq-jade-soft)] px-2 text-[12px] font-semibold text-[var(--xq-jade)]"
                   >
                     赠会员
@@ -705,24 +1070,23 @@ export function UsersView({
         </section>
       )}
 
-      {/* User Profile & Risk Control Drawer (Right slide-over on Desktop/Tablet, Bottom Sheet on Mobile) */}
+      {/* Pagination Bar */}
+      {!error && renderPagination()}
+
+      {/* User Profile & Risk Control Drawer */}
       <ResponsiveDrawer
         open={Boolean(selectedUserId)}
         onClose={() => setSelectedUserId(null)}
         title={detail ? `用户档案与风控 · ${detail.user.nickname}` : '加载用户档案...'}
         subtitle={detail?.user.userId}
-        widthClass="md:w-[560px]"
+        widthClass="md:w-[580px]"
         footer={
           detail && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setGrantTarget(detail.user);
-                    setGrantDays(365);
-                    setGrantNote('');
-                  }}
+                  onClick={() => openGrantModal(detail.user)}
                   className="inline-flex min-h-[42px] md:min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 text-[12px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110"
                 >
                   <Gift className="h-3.5 w-3.5" />
@@ -793,24 +1157,84 @@ export function UsersView({
                     同步游标 seq={detail.user.syncSeq}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(detail.user.userId)}
-                  className="inline-flex items-center gap-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-accent)]"
-                >
-                  {copiedId === detail.user.userId ? (
-                    <Check className="h-3.5 w-3.5 text-[var(--xq-jade)]" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  <span>复制完整 UUID</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNicknameDraft(detail.user.nickname);
+                      setEditingNickname((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-accent)]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>改昵称</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(detail.user.userId)}
+                    className="inline-flex items-center gap-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-accent)]"
+                  >
+                    {copiedId === detail.user.userId ? (
+                      <Check className="h-3.5 w-3.5 text-[var(--xq-jade)]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>复制 UUID</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-[var(--xq-border)]">
+              {editingNickname && (
+                <form
+                  onSubmit={handleSaveNickname}
+                  className="flex items-center gap-2 pt-2 border-t border-[var(--xq-border)]"
+                >
+                  <input
+                    type="text"
+                    maxLength={32}
+                    required
+                    value={nicknameDraft}
+                    onChange={(e) => setNicknameDraft(e.target.value)}
+                    placeholder="输入新昵称（1~32字）"
+                    className="flex-1 min-h-[34px] rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 text-[12px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={nicknameSaving}
+                    className="min-h-[34px] rounded-md bg-[var(--xq-accent-bg)] px-3 text-[12px] font-medium text-[var(--xq-accent-fg)] disabled:opacity-50"
+                  >
+                    {nicknameSaving ? '保存中' : '保存'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingNickname(false)}
+                    className="min-h-[34px] rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-muted)]"
+                  >
+                    取消
+                  </button>
+                </form>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--xq-border)]">
                 <div>
                   <div className="text-[11px] text-[var(--xq-text-muted)]">当前会员方案</div>
                   <div className="mt-0.5">{renderPlanSummary(detail.user)}</div>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] text-[var(--xq-text-muted)]">AI 积分余额</span>
+                    <button
+                      type="button"
+                      onClick={() => setCreditsPanelOpen((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--xq-accent)] hover:underline"
+                    >
+                      <Coins className="h-3 w-3" />
+                      <span>{creditsPanelOpen ? '收起' : '增减积分'}</span>
+                    </button>
+                  </div>
+                  <div className="mt-0.5 font-mono-num text-[14px] font-semibold text-[var(--xq-text-primary)]">
+                    {detail.user.creditsBalance ?? 0}
+                  </div>
                 </div>
                 <div>
                   <div className="text-[11px] text-[var(--xq-text-muted)]">云端棋谱与存储</div>
@@ -825,6 +1249,67 @@ export function UsersView({
                   </div>
                 </div>
               </div>
+
+              {/* Inline AI Credits Adjustment Panel */}
+              {creditsPanelOpen && (
+                <form
+                  onSubmit={handleAdjustCredits}
+                  className="pt-2.5 border-t border-[var(--xq-border)] space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-[var(--xq-text-muted)] mr-1">快捷额度：</span>
+                    {[50, 100, 500, -50].map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setCreditsDelta(v)}
+                        className={`rounded-md border px-2 py-1 font-mono-num text-[11px] font-medium ${
+                          creditsDelta === v
+                            ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]'
+                            : 'border-[var(--xq-border)] bg-[var(--xq-bg-surface)] text-[var(--xq-text-secondary)]'
+                        }`}
+                      >
+                        {v > 0 ? `+${v}` : v}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="number"
+                      required
+                      value={creditsDelta}
+                      onChange={(e) => setCreditsDelta(Number(e.target.value))}
+                      placeholder="变动值（正增负减）"
+                      className="font-mono-num min-h-[36px] rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 text-[12px]"
+                    />
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={creditsReason}
+                      onChange={(e) => setCreditsReason(e.target.value)}
+                      placeholder="必填：调整原因（写入流水与审计）"
+                      className="sm:col-span-2 min-h-[36px] rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 text-[12px]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCreditsPanelOpen(false)}
+                      className="min-h-[32px] rounded-md border border-[var(--xq-border)] px-3 text-[12px] text-[var(--xq-text-muted)]"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={creditsSubmitting}
+                      className="min-h-[32px] rounded-md bg-[var(--xq-accent-bg)] px-3 text-[12px] font-semibold text-[var(--xq-accent-fg)] disabled:opacity-50"
+                    >
+                      {creditsSubmitting ? '提交中...' : '确认调账'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {detail.user.identities.length > 0 && (
                 <div className="pt-2 border-t border-[var(--xq-border)] space-y-1">
@@ -866,7 +1351,7 @@ export function UsersView({
                             {ent.planCode === 'member_yearly'
                               ? '象棋X Pro 年卡/终身'
                               : ent.planCode === 'member'
-                                ? '象棋X Pro'
+                                ? '象棋X Pro 月/季卡'
                                 : ent.planCode}
                           </span>
                           <span className="text-[var(--xq-text-muted)]">·</span>
@@ -879,11 +1364,17 @@ export function UsersView({
                           </span>
                         </div>
                         <div className="text-[var(--xq-text-secondary)] truncate">
-                          {ent.source}
-                          {ent.sourceRef ? ` (${ent.sourceRef})` : ''}
+                          {formatEntitlementSource(ent.source)}
+                          {ent.sourceRef ? ` · ${ent.sourceRef}` : ''}
                         </div>
                         <div className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
-                          {formatDateShort(ent.startsAt)} ~ {formatDateShort(ent.endsAt)} · {ent.id}
+                          {formatDateShort(ent.startsAt)} ~{' '}
+                          {ent.endsAt === null ? (
+                            <span className="text-[var(--xq-jade)] font-medium">永久有效</span>
+                          ) : (
+                            formatDateShort(ent.endsAt)
+                          )}{' '}
+                          · {truncateId(ent.id, 8, 4)}
                         </div>
                       </div>
                       {ent.active && (
@@ -893,7 +1384,7 @@ export function UsersView({
                             requestRevokeEntitlement(
                               detail.user.userId,
                               ent.id,
-                              ent.sourceRef || ent.source,
+                              ent.sourceRef || formatEntitlementSource(ent.source),
                             )
                           }
                           className="min-h-[38px] sm:min-h-[30px] shrink-0 rounded-md border border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] px-2.5 text-[12px] font-medium text-[var(--xq-crimson)] hover:brightness-110 whitespace-nowrap"
@@ -975,7 +1466,7 @@ export function UsersView({
             role="dialog"
             aria-modal="true"
             aria-labelledby="grant-modal-title"
-            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] p-5 shadow-2xl pb-safe"
+            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] p-5 shadow-2xl pb-safe max-h-[92vh] overflow-y-auto"
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--xq-border-strong)] sm:hidden" />
             <div className="flex items-center justify-between pb-3 border-b border-[var(--xq-border)]">
@@ -993,48 +1484,130 @@ export function UsersView({
             </div>
 
             <form onSubmit={handleGrantSubmit} className="mt-4 space-y-4">
+              {/* Plan Tier Selector */}
               <div>
-                <div className="text-[12px] text-[var(--xq-text-muted)] mb-2">快捷档位</div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="text-[12px] text-[var(--xq-text-muted)] mb-2">会员权益档位</div>
+                <div className="grid grid-cols-2 gap-2">
                   {[
-                    { d: 30, label: '30 天 · 月卡' },
-                    { d: 90, label: '90 天 · 季卡' },
-                    { d: 365, label: '365 天 · 年卡' },
-                    { d: 3650, label: '10 年 · 挚友' },
-                  ].map((p) => (
+                    {
+                      code: 'member' as const,
+                      title: 'Pro 月/季卡',
+                      desc: '云同步 · 复盘 · AI 教练',
+                    },
+                    {
+                      code: 'member_yearly' as const,
+                      title: 'Pro 年卡 / 终身',
+                      desc: '含连线自动走棋',
+                    },
+                  ].map((tier) => (
                     <button
-                      key={p.d}
+                      key={tier.code}
                       type="button"
-                      onClick={() => setGrantDays(p.d)}
-                      className={`min-h-[40px] sm:min-h-[34px] rounded-lg border px-2 text-[12px] font-medium transition-colors ${
-                        grantDays === p.d
-                          ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]'
-                          : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-border-strong)]'
+                      onClick={() => setGrantPlanCode(tier.code)}
+                      className={`rounded-lg border p-2.5 text-left transition-colors ${
+                        grantPlanCode === tier.code
+                          ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)]'
+                          : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] hover:border-[var(--xq-border-strong)]'
                       }`}
                     >
-                      {p.label}
+                      <div
+                        className={`text-[12px] font-semibold ${
+                          grantPlanCode === tier.code
+                            ? 'text-[var(--xq-accent)]'
+                            : 'text-[var(--xq-text-primary)]'
+                        }`}
+                      >
+                        {tier.title}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--xq-text-muted)]">
+                        {tier.desc}
+                      </div>
                     </button>
                   ))}
                 </div>
               </div>
 
+              {/* Quick Presets */}
               <div>
-                <label
-                  htmlFor="grant-days-input"
-                  className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1.5"
-                >
-                  自定义增加会员天数（1 ~ 36500）
-                </label>
-                <input
-                  id="grant-days-input"
-                  type="number"
-                  min={1}
-                  max={36500}
-                  required
-                  value={grantDays}
-                  onChange={(e) => setGrantDays(Number(e.target.value))}
-                  className="font-mono-num w-full min-h-[42px] rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[13px]"
-                />
+                <div className="text-[12px] text-[var(--xq-text-muted)] mb-2">快捷档位</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { d: 30, plan: 'member' as const, lifetime: false, label: '30 天 · 月卡' },
+                    { d: 90, plan: 'member' as const, lifetime: false, label: '90 天 · 季卡' },
+                    {
+                      d: 365,
+                      plan: 'member_yearly' as const,
+                      lifetime: false,
+                      label: '365 天 · 年卡',
+                    },
+                    {
+                      d: 0,
+                      plan: 'member_yearly' as const,
+                      lifetime: true,
+                      label: '永久 · 终身',
+                    },
+                  ].map((p) => {
+                    const active =
+                      grantPlanCode === p.plan &&
+                      grantLifetime === p.lifetime &&
+                      (p.lifetime || grantDays === p.d);
+                    return (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => {
+                          setGrantPlanCode(p.plan);
+                          setGrantLifetime(p.lifetime);
+                          if (!p.lifetime) setGrantDays(p.d);
+                        }}
+                        className={`min-h-[40px] sm:min-h-[34px] rounded-lg border px-2 text-[12px] font-medium transition-colors ${
+                          active
+                            ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]'
+                            : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-border-strong)]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Lifetime Toggle + Custom Days */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="grant-days-input"
+                    className="text-[12px] font-medium text-[var(--xq-text-secondary)]"
+                  >
+                    自定义增加天数（1 ~ 36500）
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--xq-text-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={grantLifetime}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setGrantLifetime(checked);
+                        if (checked) setGrantPlanCode('member_yearly');
+                      }}
+                      className="rounded border-[var(--xq-border-strong)] accent-[var(--xq-accent)]"
+                    />
+                    <span>永久有效（终身）</span>
+                  </label>
+                </div>
+                {!grantLifetime && (
+                  <input
+                    id="grant-days-input"
+                    type="number"
+                    min={1}
+                    max={36500}
+                    required
+                    value={grantDays}
+                    onChange={(e) => setGrantDays(Number(e.target.value))}
+                    className="font-mono-num w-full min-h-[42px] rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[13px]"
+                  />
+                )}
               </div>
 
               {/* Live Expiry Stacking Calculation Preview */}
@@ -1042,14 +1615,34 @@ export function UsersView({
                 <div className="text-[11px] text-[var(--xq-text-muted)]">到期时间实时演算预览</div>
                 <div className="font-mono-num text-[var(--xq-text-secondary)]">
                   当前状态：
-                  {grantPreview.isStacked
-                    ? `会员至 ${formatDateShort(grantTarget.planExpiresAt)}`
-                    : '免费版 / 已到期'}
+                  {grantTarget.planCode === 'free'
+                    ? '免费版 / 已到期'
+                    : grantTarget.planExpiresAt === null
+                      ? `${grantTarget.planCode === 'member_yearly' ? 'Pro 年卡/终身' : 'Pro 月/季卡'}（永久有效）`
+                      : `${grantTarget.planCode === 'member_yearly' ? 'Pro 年卡/终身' : 'Pro 月/季卡'} 至 ${formatDateShort(grantTarget.planExpiresAt)}`}
                 </div>
-                <div className="font-mono-num font-semibold text-[var(--xq-jade)]">
-                  操作后{grantPreview.isStacked ? '自动顺延至' : '生效至'}：
-                  {formatDateShort(grantPreview.endsAt)}（+{grantPreview.addedDays} 天）
-                </div>
+                {grantPreview.mode === 'already_lifetime' ? (
+                  <div className="font-medium text-[var(--xq-amber)]">
+                    该用户已拥有永久会员权益，无需重复延期。
+                  </div>
+                ) : grantPreview.mode === 'grant_lifetime' ? (
+                  <div className="font-mono-num font-semibold text-[var(--xq-jade)]">
+                    操作后立即生效：{grantPlanCode === 'member_yearly' ? 'Pro 年卡/终身' : 'Pro 月/季卡'}（永久有效）
+                  </div>
+                ) : grantPreview.mode === 'upgrade_carryover' ? (
+                  <div className="font-mono-num font-semibold text-[var(--xq-jade)]">
+                    升级至 Pro 年卡并生效至 {formatDateShort(grantPreview.endsAt)}（+{grantPreview.addedDays} 天
+                    {grantPreview.carryoverDays > 0
+                      ? `，含原月/季卡 50% 折算 +${grantPreview.carryoverDays} 天`
+                      : ''}
+                    ）
+                  </div>
+                ) : (
+                  <div className="font-mono-num font-semibold text-[var(--xq-jade)]">
+                    操作后{grantPreview.mode === 'stack' ? '自动顺延至' : '生效至'}：
+                    {formatDateShort(grantPreview.endsAt)}（+{grantPreview.addedDays} 天）
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1080,10 +1673,10 @@ export function UsersView({
                 </button>
                 <button
                   type="submit"
-                  disabled={grantSubmitting}
+                  disabled={grantSubmitting || grantPreview.mode === 'already_lifetime'}
                   className="min-h-[44px] sm:min-h-[38px] rounded-lg bg-[var(--xq-accent-bg)] px-4 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-50"
                 >
-                  {grantSubmitting ? '提交中...' : '确认开通 / 延期'}
+                  {grantSubmitting ? '提交中...' : grantLifetime ? '确认开通永久会员' : '确认开通 / 延期'}
                 </button>
               </div>
             </form>
