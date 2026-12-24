@@ -506,6 +506,16 @@ export interface CreateContentPackPayload {
   tags?: string[];
 }
 
+export interface UpdateContentPackPayload {
+  title?: string;
+  subtitle?: string;
+  description?: string;
+  category?: PackCategory;
+  tier?: PackTier;
+  status?: PackStatus;
+  tags?: string[];
+}
+
 export interface ImportPackGamesResponse {
   importedCount: number;
   skippedDuplicateCount: number;

@@ -1,11 +1,15 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Download,
   Eye,
   FileJson,
   FileUp,
   Pause,
+  Pencil,
   Play,
   Search,
   ShieldCheck,
@@ -23,6 +27,8 @@ import type {
   UpsertTrainingPuzzleInput,
 } from '../types/admin';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ResponsiveDrawer } from './ResponsiveDrawer';
+import { XiangqiMiniBoard } from './XiangqiMiniBoard';
 
 interface TrainingPuzzlesPanelProps {
   api: AdminApiClient;
@@ -39,6 +45,8 @@ interface TrainingPuzzlesPanelProps {
     moves?: string[];
   }) => void;
 }
+
+const PAGE_SIZE = 50;
 
 const KIND_META: Record<TrainingPuzzleKind, { label: string; badgeClass: string }> = {
   tactic: {
@@ -63,6 +71,9 @@ const KIND_META: Record<TrainingPuzzleKind, { label: string; badgeClass: string 
   },
 };
 
+const INPUT_CLS =
+  'w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none';
+
 function parseTrainingPuzzleJson(raw: string): UpsertTrainingPuzzleInput[] | null {
   const parsed: unknown = JSON.parse(raw);
   if (Array.isArray(parsed)) return parsed as UpsertTrainingPuzzleInput[];
@@ -72,6 +83,32 @@ function parseTrainingPuzzleJson(raw: string): UpsertTrainingPuzzleInput[] | nul
     if (Array.isArray(obj.puzzles)) return obj.puzzles as UpsertTrainingPuzzleInput[];
   }
   return null;
+}
+
+function itemToUpsertInput(item: TrainingPuzzleItem): UpsertTrainingPuzzleInput {
+  return {
+    itemKey: item.itemKey,
+    kind: item.kind,
+    title: item.title,
+    category: item.category,
+    categoryLabel: item.categoryLabel,
+    fen: item.fen,
+    solutionIccs: item.solutionIccs,
+    meta: item.meta,
+    accessTier: item.accessTier,
+    packTag: item.packTag,
+    minClientVersion: item.minClientVersion ?? null,
+    sortOrder: item.sortOrder,
+    isActive: item.isActive,
+  };
+}
+
+function extractHint(meta: Record<string, unknown> | undefined): string {
+  if (!meta) return '';
+  for (const k of ['drillHint', 'keyPrinciple', 'principle', 'promptText']) {
+    if (typeof meta[k] === 'string' && meta[k]) return meta[k] as string;
+  }
+  return '';
 }
 
 export function TrainingPuzzlesPanel({
@@ -85,8 +122,15 @@ export function TrainingPuzzlesPanel({
 }: TrainingPuzzlesPanelProps) {
   const [kindFilter, setKindFilter] = useState<'all' | TrainingPuzzleKind>('all');
   const [tierFilter, setTierFilter] = useState<'all' | 'free' | 'pro'>('all');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
 
+  // Batch selection
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  // Batch JSON importer
   const [showImporter, setShowImporter] = useState(false);
   const [jsonText, setJsonText] = useState('');
   const [previewing, setPreviewing] = useState(false);
@@ -94,9 +138,29 @@ export function TrainingPuzzlesPanel({
   const [previewResult, setPreviewResult] = useState<BatchPreviewTrainingPuzzlesResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Single-item edit drawer
+  const [editItem, setEditItem] = useState<TrainingPuzzleItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editKind, setEditKind] = useState<TrainingPuzzleKind>('tactic');
+  const [editCategory, setEditCategory] = useState('');
+  const [editCategoryLabel, setEditCategoryLabel] = useState('');
+  const [editPackTag, setEditPackTag] = useState('');
+  const [editTier, setEditTier] = useState<'free' | 'pro'>('free');
+  const [editSortOrder, setEditSortOrder] = useState('0');
+  const [editActive, setEditActive] = useState(true);
+  const [editFen, setEditFen] = useState('');
+  const [editMovesText, setEditMovesText] = useState('');
+  const [editHint, setEditHint] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TrainingPuzzleItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    setPage(1);
+    setSelectedKeys(new Set());
+  }, [kindFilter, tierFilter, activeFilter, query]);
 
   const kindCounts = useMemo(() => {
     const counts: Record<string, number> = { all: items.length };
@@ -106,11 +170,23 @@ export function TrainingPuzzlesPanel({
     return counts;
   }, [items]);
 
+  const activeCounts = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    for (const it of items) {
+      if (it.isActive) active += 1;
+      else inactive += 1;
+    }
+    return { active, inactive };
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items.filter((it) => {
       if (kindFilter !== 'all' && it.kind !== kindFilter) return false;
       if (tierFilter !== 'all' && it.accessTier !== tierFilter) return false;
+      if (activeFilter === 'active' && !it.isActive) return false;
+      if (activeFilter === 'inactive' && it.isActive) return false;
       if (!q) return true;
       return (
         it.title.toLowerCase().includes(q) ||
@@ -119,7 +195,146 @@ export function TrainingPuzzlesPanel({
         it.packTag.toLowerCase().includes(q)
       );
     });
-  }, [items, kindFilter, tierFilter, query]);
+  }, [items, kindFilter, tierFilter, activeFilter, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedItems = useMemo(
+    () => filteredItems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredItems, safePage],
+  );
+
+  const allOnPageSelected =
+    pagedItems.length > 0 && pagedItems.every((it) => selectedKeys.has(it.itemKey));
+
+  const toggleSelectAllOnPage = () => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (allOnPageSelected) {
+        for (const it of pagedItems) next.delete(it.itemKey);
+      } else {
+        for (const it of pagedItems) next.add(it.itemKey);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectOne = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const openEditor = (item: TrainingPuzzleItem) => {
+    setEditItem(item);
+    setEditTitle(item.title);
+    setEditKind(item.kind);
+    setEditCategory(item.category);
+    setEditCategoryLabel(item.categoryLabel);
+    setEditPackTag(item.packTag);
+    setEditTier(item.accessTier);
+    setEditSortOrder(String(item.sortOrder));
+    setEditActive(item.isActive);
+    setEditFen(item.fen);
+    setEditMovesText(item.solutionIccs.join(' '));
+    setEditHint(extractHint(item.meta));
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editItem) return;
+    const moves = editMovesText
+      .split(/[\s,，]+/)
+      .map((m) => m.trim().toLowerCase())
+      .filter(Boolean);
+    if (!editTitle.trim() || !editFen.trim() || moves.length === 0) {
+      onNotify('标题、FEN 局面与正解着法均不能为空', 'warning');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const nextMeta: Record<string, unknown> = { ...(editItem.meta || {}) };
+      if (editHint.trim()) {
+        nextMeta.drillHint = editHint.trim();
+      } else {
+        delete nextMeta.drillHint;
+      }
+      await api.upsertTrainingPuzzle({
+        itemKey: editItem.itemKey,
+        kind: editKind,
+        title: editTitle.trim(),
+        category: editCategory.trim() || editItem.category,
+        categoryLabel: editCategoryLabel.trim(),
+        fen: editFen.trim(),
+        solutionIccs: moves,
+        meta: nextMeta,
+        accessTier: editTier,
+        packTag: editPackTag.trim(),
+        minClientVersion: editItem.minClientVersion ?? null,
+        sortOrder: Number.parseInt(editSortOrder, 10) || 0,
+        isActive: editActive,
+      });
+      onNotify(`已保存题目「${editTitle.trim()}」`, 'success');
+      setEditItem(null);
+      await onReload();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '保存题目失败', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleBatchUpdate = async (patch: { accessTier?: 'free' | 'pro'; isActive?: boolean }, label: string) => {
+    const targets = items.filter((it) => selectedKeys.has(it.itemKey));
+    if (targets.length === 0) return;
+    if (targets.length > 200) {
+      onNotify('单次批量修改最多支持 200 题，请分批勾选', 'warning');
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      const payload = targets.map((it) => ({
+        ...itemToUpsertInput(it),
+        ...(patch.accessTier !== undefined ? { accessTier: patch.accessTier } : {}),
+        ...(patch.isActive !== undefined ? { isActive: patch.isActive } : {}),
+      }));
+      const res = await api.importTrainingPuzzles(payload);
+      onNotify(`已批量${label} ${res.imported} 题（v${res.latestVersion}）`, 'success');
+      setSelectedKeys(new Set());
+      await onReload();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : `批量${label}失败`, 'error');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleExportJson = () => {
+    if (filteredItems.length === 0) {
+      onNotify('当前筛选结果为空，无可导出题目', 'warning');
+      return;
+    }
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      count: filteredItems.length,
+      items: filteredItems.map(itemToUpsertInput),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `training-puzzles-${kindFilter}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify(`已导出 ${filteredItems.length} 题为 JSON 文件`, 'success');
+  };
 
   const parseInputOrNotify = (): UpsertTrainingPuzzleInput[] | null => {
     const raw = jsonText.trim();
@@ -195,21 +410,10 @@ export function TrainingPuzzlesPanel({
     setBusyKey(item.itemKey);
     try {
       await api.upsertTrainingPuzzle({
-        itemKey: item.itemKey,
-        kind: item.kind,
-        title: item.title,
-        category: item.category,
-        categoryLabel: item.categoryLabel,
-        fen: item.fen,
-        solutionIccs: item.solutionIccs,
-        meta: item.meta,
-        accessTier: item.accessTier,
-        packTag: item.packTag,
-        minClientVersion: item.minClientVersion ?? null,
-        sortOrder: item.sortOrder,
+        ...itemToUpsertInput(item),
         isActive: !item.isActive,
       });
-      onNotify(item.isActive ? `已停用「${item.title}」` : `已启用「${item.title}」`, 'success');
+      onNotify(item.isActive ? `已停用下架「${item.title}」` : `已重新上架「${item.title}」`, 'success');
       await onReload();
       onDataMutated();
     } catch (err) {
@@ -224,19 +428,8 @@ export function TrainingPuzzlesPanel({
     setBusyKey(item.itemKey);
     try {
       await api.upsertTrainingPuzzle({
-        itemKey: item.itemKey,
-        kind: item.kind,
-        title: item.title,
-        category: item.category,
-        categoryLabel: item.categoryLabel,
-        fen: item.fen,
-        solutionIccs: item.solutionIccs,
-        meta: item.meta,
+        ...itemToUpsertInput(item),
         accessTier: nextTier,
-        packTag: item.packTag,
-        minClientVersion: item.minClientVersion ?? null,
-        sortOrder: item.sortOrder,
-        isActive: item.isActive,
       });
       onNotify(`已将「${item.title}」调整为${nextTier === 'pro' ? '会员 Pro' : '免费 Free'}`, 'success');
       await onReload();
@@ -248,13 +441,18 @@ export function TrainingPuzzlesPanel({
     }
   };
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmHardDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await api.deleteTrainingPuzzle(deleteTarget.itemKey);
-      onNotify(`已删除「${deleteTarget.title}」`, 'success');
+      await api.deleteTrainingPuzzle(deleteTarget.itemKey, true);
+      onNotify(`已物理删除「${deleteTarget.title}」`, 'success');
       setDeleteTarget(null);
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(deleteTarget.itemKey);
+        return next;
+      });
       await onReload();
       onDataMutated();
     } catch (err) {
@@ -263,6 +461,15 @@ export function TrainingPuzzlesPanel({
       setDeleting(false);
     }
   };
+
+  const previewEditMoves = useMemo(
+    () =>
+      editMovesText
+        .split(/[\s,，]+/)
+        .map((m) => m.trim().toLowerCase())
+        .filter(Boolean),
+    [editMovesText],
+  );
 
   return (
     <div className="space-y-4">
@@ -276,14 +483,24 @@ export function TrainingPuzzlesPanel({
               按栏目（杀法百科 / 残局定式 / 盲棋心算 / 反陷阱）与权限层级（Free / Pro）统一下发至移动端专项训练。
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowImporter((v) => !v)}
-            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-2 text-[13px] font-medium text-[var(--xq-accent-fg)] hover:opacity-95 whitespace-nowrap shrink-0"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>{showImporter ? '收起批量导入' : '批量导入 JSON 题库'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[12px] font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] whitespace-nowrap cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>导出 JSON（{filteredItems.length}）</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImporter((v) => !v)}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-2 text-[13px] font-medium text-[var(--xq-accent-fg)] hover:opacity-95 whitespace-nowrap cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>{showImporter ? '收起批量导入' : '批量导入 JSON 题库'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -304,7 +521,7 @@ export function TrainingPuzzlesPanel({
                 key={opt.key}
                 type="button"
                 onClick={() => setKindFilter(opt.key)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
                   active
                     ? 'border-[var(--xq-accent)] bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]'
                     : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-border-strong)]'
@@ -320,6 +537,29 @@ export function TrainingPuzzlesPanel({
             <div className="inline-flex rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5 text-[12px]">
               {(
                 [
+                  { key: 'all', label: '全部状态' },
+                  { key: 'active', label: `上架 ${activeCounts.active}` },
+                  { key: 'inactive', label: `停用 ${activeCounts.inactive}` },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.key}
+                  type="button"
+                  onClick={() => setActiveFilter(s.key)}
+                  className={`rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
+                    activeFilter === s.key
+                      ? 'bg-[var(--xq-bg-surface)] text-[var(--xq-accent)] border border-[var(--xq-border)]'
+                      : 'text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5 text-[12px]">
+              {(
+                [
                   { key: 'all', label: '全部权限' },
                   { key: 'free', label: '免费' },
                   { key: 'pro', label: 'Pro' },
@@ -329,7 +569,7 @@ export function TrainingPuzzlesPanel({
                   key={t.key}
                   type="button"
                   onClick={() => setTierFilter(t.key)}
-                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer ${
                     tierFilter === t.key
                       ? 'bg-[var(--xq-accent-bg)] text-[var(--xq-accent-fg)]'
                       : 'text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
@@ -347,11 +587,71 @@ export function TrainingPuzzlesPanel({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜索标题 / itemKey / 标签"
-                className="min-h-[34px] w-48 sm:w-56 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-8 pr-2.5 text-[12px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                className="min-h-[34px] w-48 sm:w-56 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-8 pr-7 text-[12px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="清空搜索"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>
+
+        {/* Batch Action Bar */}
+        {selectedKeys.size > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--xq-accent)]/35 bg-[var(--xq-accent-soft)]/50 px-3 py-2 text-[12px]">
+            <span className="font-medium text-[var(--xq-accent)]">
+              已勾选 {selectedKeys.size} 道题目
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={batchBusy}
+                onClick={() => void handleBatchUpdate({ accessTier: 'pro' }, '设为 Pro')}
+                className="rounded-md border border-[var(--xq-amber)]/40 bg-[var(--xq-bg-surface)] px-2.5 py-1 font-medium text-[var(--xq-amber)] hover:brightness-105 cursor-pointer disabled:opacity-50"
+              >
+                批量设为 Pro
+              </button>
+              <button
+                type="button"
+                disabled={batchBusy}
+                onClick={() => void handleBatchUpdate({ accessTier: 'free' }, '设为免费')}
+                className="rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 py-1 font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] cursor-pointer disabled:opacity-50"
+              >
+                批量设为免费
+              </button>
+              <button
+                type="button"
+                disabled={batchBusy}
+                onClick={() => void handleBatchUpdate({ isActive: true }, '上架')}
+                className="rounded-md border border-[var(--xq-jade)]/40 bg-[var(--xq-bg-surface)] px-2.5 py-1 font-medium text-[var(--xq-jade)] hover:brightness-105 cursor-pointer disabled:opacity-50"
+              >
+                批量上架
+              </button>
+              <button
+                type="button"
+                disabled={batchBusy}
+                onClick={() => void handleBatchUpdate({ isActive: false }, '停用')}
+                className="rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 py-1 font-medium text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] cursor-pointer disabled:opacity-50"
+              >
+                批量停用
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedKeys(new Set())}
+                className="px-2 py-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+              >
+                取消勾选
+              </button>
+            </div>
+          </div>
+        )}
 
         {showImporter && (
           <div className="rounded-xl border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] p-4 space-y-3">
@@ -374,7 +674,7 @@ export function TrainingPuzzlesPanel({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)]"
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] cursor-pointer"
                 >
                   <FileUp className="h-3.5 w-3.5" />
                   <span>选择 JSON 文件</span>
@@ -385,7 +685,7 @@ export function TrainingPuzzlesPanel({
                     setShowImporter(false);
                     setPreviewResult(null);
                   }}
-                  className="rounded-md p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]"
+                  className="rounded-md p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
                   aria-label="关闭导入面板"
                 >
                   <X className="h-4 w-4" />
@@ -442,7 +742,7 @@ export function TrainingPuzzlesPanel({
                 type="button"
                 disabled={previewing || importing}
                 onClick={handlePreviewImport}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-50"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-50 cursor-pointer"
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 <span>{previewing ? '预检中…' : '服务端棋规预检（不入库）'}</span>
@@ -451,7 +751,7 @@ export function TrainingPuzzlesPanel({
                 type="button"
                 disabled={importing || previewing}
                 onClick={handleConfirmImport}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--xq-accent-fg)] hover:opacity-95 disabled:opacity-50"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--xq-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
                 <span>{importing ? '导入中…' : '确认批量导入'}</span>
@@ -470,142 +770,461 @@ export function TrainingPuzzlesPanel({
           <div className="py-12 text-center space-y-2">
             <Sparkles className="mx-auto h-6 w-6 text-[var(--xq-text-muted)] opacity-70" />
             <p className="text-[13px] text-[var(--xq-text-secondary)]">
-              {items.length === 0 ? '云端专项训练题库暂无题目，请点击上方「批量导入 JSON 题库」导入。' : '当前筛选条件下没有匹配的题目。'}
+              {items.length === 0
+                ? '云端专项训练题库暂无题目，请点击上方「批量导入 JSON 题库」导入。'
+                : '当前筛选条件下没有匹配的题目。'}
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[11px] font-medium text-[var(--xq-text-muted)]">
-                  <th className="px-4 py-2.5">题目 / Key</th>
-                  <th className="px-3 py-2.5">栏目与分类</th>
-                  <th className="px-3 py-2.5">权限</th>
-                  <th className="px-3 py-2.5">正解步数</th>
-                  <th className="px-3 py-2.5">专题包</th>
-                  <th className="px-3 py-2.5">状态</th>
-                  <th className="px-4 py-2.5 text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--xq-border)] text-[13px]">
-                {filteredItems.map((item) => {
-                  const km = KIND_META[item.kind] || KIND_META.tactic;
-                  const isBusy = busyKey === item.itemKey;
-                  return (
-                    <tr key={item.itemKey} className="hover:bg-[var(--xq-bg-canvas)]/60">
-                      <td className="px-4 py-3">
-                        <div className="font-medium text-[var(--xq-text-primary)]">{item.title}</div>
-                        <div className="font-mono text-[11px] text-[var(--xq-text-muted)]">{item.itemKey}</div>
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-medium ${km.badgeClass}`}>
-                          {km.label}
-                        </span>
-                        {item.categoryLabel && (
-                          <span className="ml-1.5 text-[12px] text-[var(--xq-text-secondary)]">
-                            {item.categoryLabel}
+          <>
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[11px] font-medium text-[var(--xq-text-muted)]">
+                    <th className="pl-4 pr-2 py-2.5 w-9">
+                      <input
+                        type="checkbox"
+                        checked={allOnPageSelected}
+                        onChange={toggleSelectAllOnPage}
+                        aria-label="全选本页题目"
+                        className="accent-[var(--xq-accent-bg)] cursor-pointer"
+                      />
+                    </th>
+                    <th className="px-3 py-2.5">题目 / Key</th>
+                    <th className="px-3 py-2.5">栏目与分类</th>
+                    <th className="px-3 py-2.5">权限</th>
+                    <th className="px-3 py-2.5">正解 / 排序</th>
+                    <th className="px-3 py-2.5">专题包</th>
+                    <th className="px-3 py-2.5">状态</th>
+                    <th className="px-4 py-2.5 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--xq-border)] text-[13px]">
+                  {pagedItems.map((item) => {
+                    const km = KIND_META[item.kind] || KIND_META.tactic;
+                    const isBusy = busyKey === item.itemKey;
+                    const checked = selectedKeys.has(item.itemKey);
+                    return (
+                      <tr
+                        key={item.itemKey}
+                        className={
+                          checked
+                            ? 'bg-[var(--xq-accent-soft)]/30'
+                            : 'hover:bg-[var(--xq-bg-canvas)]/60'
+                        }
+                      >
+                        <td className="pl-4 pr-2 py-3">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSelectOne(item.itemKey)}
+                            aria-label={`勾选 ${item.title}`}
+                            className="accent-[var(--xq-accent-bg)] cursor-pointer"
+                          />
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="font-medium text-[var(--xq-text-primary)]">{item.title}</div>
+                          <div className="font-mono text-[11px] text-[var(--xq-text-muted)]">{item.itemKey}</div>
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-medium ${km.badgeClass}`}>
+                            {km.label}
                           </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleToggleTier(item)}
-                          title="点击切换 Free / Pro"
-                          className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
-                            item.accessTier === 'pro'
-                              ? 'border-[var(--xq-amber)]/40 bg-[var(--xq-amber-soft)] text-[var(--xq-amber)]'
-                              : 'border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)]'
-                          }`}
-                        >
-                          {item.accessTier === 'pro' ? 'Pro 会员' : 'Free 免费'}
-                        </button>
-                      </td>
-                      <td className="px-3 py-3 font-mono-num text-[12px] text-[var(--xq-text-secondary)] whitespace-nowrap">
-                        {item.solutionIccs.length} 半步
-                      </td>
-                      <td className="px-3 py-3 font-mono text-[11px] text-[var(--xq-text-muted)] whitespace-nowrap">
-                        {item.packTag || '—'}
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        <span
-                          className={`text-[12px] font-medium ${
-                            item.isActive ? 'text-[var(--xq-jade)]' : 'text-[var(--xq-text-muted)]'
-                          }`}
-                        >
-                          {item.isActive ? '已上架' : '已停用'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onPreviewBoard({
-                                title: item.title,
-                                subtitle: `${km.label} · ${item.categoryLabel || item.category} · ${item.accessTier.toUpperCase()}`,
-                                hint:
-                                  typeof item.meta?.drillHint === 'string'
-                                    ? item.meta.drillHint
-                                    : typeof item.meta?.keyPrinciple === 'string'
-                                      ? item.meta.keyPrinciple
-                                      : typeof item.meta?.principle === 'string'
-                                        ? item.meta.principle
-                                        : typeof item.meta?.promptText === 'string'
-                                          ? item.meta.promptText
-                                          : undefined,
-                                fen: item.fen,
-                                moves: item.solutionIccs,
-                              })
-                            }
-                            className="rounded-md p-1.5 text-[var(--xq-text-secondary)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)]"
-                            title="棋盘预览"
-                          >
-                            <Eye className="h-4 w-4" />
-                          </button>
+                          {item.categoryLabel && (
+                            <span className="ml-1.5 text-[12px] text-[var(--xq-text-secondary)]">
+                              {item.categoryLabel}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleToggleActive(item)}
-                            className="rounded-md p-1.5 text-[var(--xq-text-secondary)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)] disabled:opacity-50"
-                            title={item.isActive ? '停用题目' : '启用题目'}
+                            onClick={() => handleToggleTier(item)}
+                            title="点击切换 Free / Pro"
+                            className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 cursor-pointer ${
+                              item.accessTier === 'pro'
+                                ? 'border-[var(--xq-amber)]/40 bg-[var(--xq-amber-soft)] text-[var(--xq-amber)]'
+                                : 'border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-secondary)]'
+                            }`}
                           >
-                            {item.isActive ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                            {item.accessTier === 'pro' ? 'Pro 会员' : 'Free 免费'}
                           </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setDeleteTarget(item)}
-                            className="rounded-md p-1.5 text-[var(--xq-text-muted)] hover:bg-[var(--xq-crimson-soft)] hover:text-[var(--xq-crimson)] disabled:opacity-50"
-                            title="删除题目"
+                        </td>
+                        <td className="px-3 py-3 font-mono-num text-[12px] text-[var(--xq-text-secondary)] whitespace-nowrap">
+                          <span>{item.solutionIccs.length} 半步</span>
+                          <span className="ml-2 text-[11px] text-[var(--xq-text-muted)]">#{item.sortOrder}</span>
+                        </td>
+                        <td className="px-3 py-3 font-mono text-[11px] text-[var(--xq-text-muted)] whitespace-nowrap">
+                          {item.packTag || '—'}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <span
+                            className={`text-[12px] font-medium ${
+                              item.isActive ? 'text-[var(--xq-jade)]' : 'text-[var(--xq-text-muted)]'
+                            }`}
                           >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                            {item.isActive ? '已上架' : '已停用'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPreviewBoard({
+                                  title: item.title,
+                                  subtitle: `${km.label} · ${item.categoryLabel || item.category} · ${item.accessTier.toUpperCase()}`,
+                                  hint: extractHint(item.meta) || undefined,
+                                  fen: item.fen,
+                                  moves: item.solutionIccs,
+                                })
+                              }
+                              className="rounded-md p-1.5 text-[var(--xq-text-secondary)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+                              title="棋盘预览"
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openEditor(item)}
+                              className="rounded-md p-1.5 text-[var(--xq-text-secondary)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-accent)] disabled:opacity-50 cursor-pointer"
+                              title="编辑题目"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleToggleActive(item)}
+                              className="rounded-md p-1.5 text-[var(--xq-text-secondary)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)] disabled:opacity-50 cursor-pointer"
+                              title={item.isActive ? '停用下架（保留墓碑）' : '重新上架'}
+                            >
+                              {item.isActive ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setDeleteTarget(item)}
+                              className="rounded-md p-1.5 text-[var(--xq-text-muted)] hover:bg-[var(--xq-crimson-soft)] hover:text-[var(--xq-crimson)] disabled:opacity-50 cursor-pointer"
+                              title="物理彻底删除"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-[var(--xq-border)]">
+              {pagedItems.map((item) => {
+                const km = KIND_META[item.kind] || KIND_META.tactic;
+                const isBusy = busyKey === item.itemKey;
+                return (
+                  <article key={item.itemKey} className="p-4 space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--xq-text-primary)] truncate">
+                          {item.title}
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        <div className="font-mono text-[11px] text-[var(--xq-text-muted)] truncate">
+                          {item.itemKey}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 text-[11px] font-medium ${
+                          item.isActive ? 'text-[var(--xq-jade)]' : 'text-[var(--xq-text-muted)]'
+                        }`}
+                      >
+                        {item.isActive ? '已上架' : '已停用'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${km.badgeClass}`}>
+                        {km.label}
+                      </span>
+                      {item.categoryLabel && (
+                        <span className="text-[11px] text-[var(--xq-text-secondary)]">
+                          {item.categoryLabel}
+                        </span>
+                      )}
+                      <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                        · {item.solutionIccs.length} 半步 · #{item.sortOrder}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1.5 border-t border-[var(--xq-border)]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPreviewBoard({
+                            title: item.title,
+                            subtitle: `${km.label} · ${item.categoryLabel || item.category}`,
+                            hint: extractHint(item.meta) || undefined,
+                            fen: item.fen,
+                            moves: item.solutionIccs,
+                          })
+                        }
+                        className="rounded-md border border-[var(--xq-border)] px-2.5 py-1 text-[11px] text-[var(--xq-text-secondary)]"
+                      >
+                        预览
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => openEditor(item)}
+                        className="rounded-md border border-[var(--xq-border)] px-2.5 py-1 text-[11px] text-[var(--xq-text-primary)]"
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleTier(item)}
+                        className="rounded-md border border-[var(--xq-amber)]/40 bg-[var(--xq-amber-soft)] px-2.5 py-1 text-[11px] text-[var(--xq-amber)]"
+                      >
+                        {item.accessTier === 'pro' ? 'Pro' : 'Free'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleActive(item)}
+                        className="rounded-md border border-[var(--xq-border)] px-2.5 py-1 text-[11px] text-[var(--xq-text-secondary)]"
+                      >
+                        {item.isActive ? '停用' : '上架'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setDeleteTarget(item)}
+                        className="rounded-md border border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] px-2.5 py-1 text-[11px] text-[var(--xq-crimson)]"
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </>
         )}
       </section>
 
+      {/* Pagination */}
+      {filteredItems.length > PAGE_SIZE && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-4 py-3 text-[12px]">
+          <span className="font-mono-num text-[var(--xq-text-muted)]">
+            第 {safePage} / {totalPages} 页 · 共 {filteredItems.length} 题
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-3 py-1.5 font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>上一页</span>
+            </button>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-3 py-1.5 font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] disabled:opacity-40 cursor-pointer"
+            >
+              <span>下一页</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Single-Puzzle Edit Drawer */}
+      <ResponsiveDrawer
+        open={Boolean(editItem)}
+        title={editItem ? `编辑训练题 · ${editItem.itemKey}` : '编辑训练题'}
+        subtitle="保存前会经过服务端象棋规则引擎校验 FEN 与着法合法性"
+        onClose={() => {
+          if (!savingEdit) setEditItem(null);
+        }}
+      >
+        {editItem && (
+          <form onSubmit={handleSaveEdit} className="space-y-4 text-[13px]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="sm:col-span-2 space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">题目标题</span>
+                <input
+                  type="text"
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className={INPUT_CLS}
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">所属栏目</span>
+                <select
+                  value={editKind}
+                  onChange={(e) => setEditKind(e.target.value as TrainingPuzzleKind)}
+                  className={INPUT_CLS}
+                >
+                  <option value="tactic">杀法百科</option>
+                  <option value="endgame">残局定式</option>
+                  <option value="blindfold">盲棋心算</option>
+                  <option value="anti_trap">反陷阱</option>
+                  <option value="daily">每日精选</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">权限层级</span>
+                <select
+                  value={editTier}
+                  onChange={(e) => setEditTier(e.target.value as 'free' | 'pro')}
+                  className={INPUT_CLS}
+                >
+                  <option value="free">Free 免费</option>
+                  <option value="pro">Pro 会员</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">分类代码 (category)</span>
+                <input
+                  type="text"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                  className={`${INPUT_CLS} font-mono`}
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">分类展示名 (categoryLabel)</span>
+                <input
+                  type="text"
+                  value={editCategoryLabel}
+                  onChange={(e) => setEditCategoryLabel(e.target.value)}
+                  className={INPUT_CLS}
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">专题包标签 (packTag)</span>
+                <input
+                  type="text"
+                  value={editPackTag}
+                  onChange={(e) => setEditPackTag(e.target.value)}
+                  className={`${INPUT_CLS} font-mono`}
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">排序值 (sortOrder)</span>
+                <input
+                  type="number"
+                  value={editSortOrder}
+                  onChange={(e) => setEditSortOrder(e.target.value)}
+                  className={`${INPUT_CLS} font-mono-num`}
+                />
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-[12px] text-[var(--xq-text-secondary)]">FEN 局面</span>
+              <input
+                type="text"
+                required
+                value={editFen}
+                onChange={(e) => setEditFen(e.target.value)}
+                className={`${INPUT_CLS} font-mono text-[12px]`}
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[12px] text-[var(--xq-text-secondary)]">
+                正解着法（ICCS，空格或逗号分隔，共 {previewEditMoves.length} 半步）
+              </span>
+              <input
+                type="text"
+                required
+                value={editMovesText}
+                onChange={(e) => setEditMovesText(e.target.value)}
+                className={`${INPUT_CLS} font-mono text-[12px]`}
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[12px] text-[var(--xq-text-secondary)]">练习提示 / 要诀（meta.drillHint）</span>
+              <textarea
+                rows={2}
+                value={editHint}
+                onChange={(e) => setEditHint(e.target.value)}
+                className={INPUT_CLS}
+              />
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-[12px] text-[var(--xq-text-primary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editActive}
+                onChange={(e) => setEditActive(e.target.checked)}
+                className="accent-[var(--xq-accent-bg)]"
+              />
+              <span>上架展示（取消勾选则保留墓碑并停用）</span>
+            </label>
+
+            {editFen.trim() && (
+              <div className="pt-2 border-t border-[var(--xq-border)]">
+                <div className="text-[12px] text-[var(--xq-text-muted)] mb-2">实时局面预览</div>
+                <XiangqiMiniBoard fen={editFen.trim()} moves={previewEditMoves} />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-[var(--xq-border)]">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => setEditItem(null)}
+                className="rounded-lg border border-[var(--xq-border)] px-4 py-2 text-[12px] font-medium text-[var(--xq-text-secondary)] cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="rounded-lg bg-[var(--xq-accent-bg)] px-4 py-2 text-[12px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              >
+                {savingEdit ? '校验并保存中…' : '保存修改'}
+              </button>
+            </div>
+          </form>
+        )}
+      </ResponsiveDrawer>
+
       <ConfirmDialog
         open={Boolean(deleteTarget)}
-        title="删除云端专项训练题"
-        description={deleteTarget ? `确认永久删除「${deleteTarget.title}」（${deleteTarget.itemKey}）吗？` : ''}
+        title="物理彻底删除专项训练题"
+        description={
+          deleteTarget
+            ? `确认从数据库永久删除「${deleteTarget.title}」（${deleteTarget.itemKey}）吗？此操作不可恢复。`
+            : ''
+        }
         impacts={[
-          '删除后移动端下次刷新云端题库时将不再展示该题。',
-          '如需临时下架，建议使用「停用」操作。',
+          '物理删除适合清理误导入的测试/脏数据；如仅需让已缓存客户端增量下架，请优先使用「停用」按钮保留墓碑。',
+          '该操作将记录至安全审计日志（content.training_puzzle_deleted）。',
         ]}
         danger
-        confirmLabel="确认删除"
+        confirmLabel="确认物理删除"
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
-        onConfirm={handleConfirmDelete}
+        onConfirm={handleConfirmHardDelete}
       />
     </div>
   );

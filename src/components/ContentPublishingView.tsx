@@ -6,13 +6,17 @@ import {
   CalendarPlus,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy,
+  Download,
   Eye,
   FileJson,
   FileUp,
   Layers,
   Pause,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -251,6 +255,20 @@ export function ContentPublishingView({
   const [packDescription, setPackDescription] = useState('');
   const [creatingPack, setCreatingPack] = useState(false);
 
+  // Pool pagination (50 per page)
+  const POOL_PAGE_SIZE = 50;
+  const [poolPage, setPoolPage] = useState(1);
+
+  // Edit pack metadata modal
+  const [editingPack, setEditingPack] = useState<ContentPack | null>(null);
+  const [editPackTitle, setEditPackTitle] = useState('');
+  const [editPackSubtitle, setEditPackSubtitle] = useState('');
+  const [editPackDescription, setEditPackDescription] = useState('');
+  const [editPackCategory, setEditPackCategory] = useState<PackCategory>('classic');
+  const [editPackTier, setEditPackTier] = useState<PackTier>('free');
+  const [editPackTags, setEditPackTags] = useState('');
+  const [savingPackEdit, setSavingPackEdit] = useState(false);
+
   // Pack games drawer
   const [activePack, setActivePack] = useState<ContentPack | null>(null);
   const [packGames, setPackGames] = useState<ContentPackGame[]>([]);
@@ -294,13 +312,15 @@ export function ContentPublishingView({
       if (pendingConfirm) return;
       if (boardPreview) {
         setBoardPreview(null);
+      } else if (editingPack && !savingPackEdit) {
+        setEditingPack(null);
       } else if (activePack) {
         setActivePack(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [boardPreview, activePack, pendingConfirm]);
+  }, [boardPreview, editingPack, savingPackEdit, activePack, pendingConfirm]);
 
   // Instant local 2-tier hit resolution + Live backend preview sync
   const localResolution = useMemo(
@@ -375,6 +395,40 @@ export function ContentPublishingView({
       );
     });
   }, [poolItems, poolQuery, poolStatusFilter]);
+
+  useEffect(() => {
+    setPoolPage(1);
+  }, [poolQuery, poolStatusFilter]);
+
+  const poolTotalPages = Math.max(1, Math.ceil(filteredPool.length / POOL_PAGE_SIZE));
+  const safePoolPage = Math.min(poolPage, poolTotalPages);
+  const pagedPool = useMemo(() => {
+    const start = (safePoolPage - 1) * POOL_PAGE_SIZE;
+    return filteredPool.slice(start, start + POOL_PAGE_SIZE);
+  }, [filteredPool, safePoolPage]);
+
+  const handleExportPoolJson = () => {
+    const payload = filteredPool.map((item) => ({
+      title: item.title,
+      category: item.category,
+      difficulty: item.difficulty,
+      stars: item.stars,
+      sourceLabel: item.sourceLabel,
+      fen: item.fen,
+      sideToMove: item.sideToMove,
+      solutionIccs: item.solutionIccs,
+      hint: item.hint,
+      enabled: item.enabled,
+    }));
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `daily-puzzle-pool-${todayIso}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify(`已导出 ${payload.length} 道轮播题库 JSON`, 'success');
+  };
 
   // Filtered packs
   const filteredPacks = useMemo(() => {
@@ -642,6 +696,51 @@ export function ContentPublishingView({
       onNotify(err instanceof Error ? err.message : '创建谱包失败', 'error');
     } finally {
       setCreatingPack(false);
+    }
+  };
+
+  const openEditPackModal = (pack: ContentPack) => {
+    setEditingPack(pack);
+    setEditPackTitle(pack.title);
+    setEditPackSubtitle(pack.subtitle || '');
+    setEditPackDescription(pack.description || '');
+    setEditPackCategory(pack.category);
+    setEditPackTier(pack.tier);
+    setEditPackTags((pack.tags || []).join(', '));
+  };
+
+  const handleSavePackEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPack) return;
+    if (!editPackTitle.trim()) {
+      onNotify('谱包名称不能为空', 'warning');
+      return;
+    }
+    const tags = editPackTags
+      .split(/[,，\n]/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    setSavingPackEdit(true);
+    try {
+      const { pack: updated } = await api.updateContentPack(editingPack.id, {
+        title: editPackTitle.trim(),
+        subtitle: editPackSubtitle.trim(),
+        description: editPackDescription.trim(),
+        category: editPackCategory,
+        tier: editPackTier,
+        tags,
+      });
+      if (activePack?.id === updated.id) {
+        setActivePack(updated);
+      }
+      onNotify(`已更新谱包「${updated.title}」信息`, 'success');
+      setEditingPack(null);
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新谱包信息失败', 'error');
+    } finally {
+      setSavingPackEdit(false);
     }
   };
 
@@ -1080,19 +1179,30 @@ export function ContentPublishingView({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowPoolImporter((v) => !v)}
-                className="inline-flex min-h-[44px] md:min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-2 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 transition-all whitespace-nowrap shrink-0"
-              >
-                <FileJson className="h-4 w-4" />
-                批量导入题库 JSON
-                {showPoolImporter ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExportPoolJson}
+                  disabled={filteredPool.length === 0}
+                  className="inline-flex min-h-[44px] md:min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[13px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40 transition-colors whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4" />
+                  导出 JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPoolImporter((v) => !v)}
+                  className="inline-flex min-h-[44px] md:min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-2 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 transition-all whitespace-nowrap"
+                >
+                  <FileJson className="h-4 w-4" />
+                  批量导入题库 JSON
+                  {showPoolImporter ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* Collapsible JSON batch importer */}
@@ -1183,7 +1293,7 @@ export function ContentPublishingView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--xq-border)] text-[13px]">
-                      {filteredPool.map((item) => (
+                      {pagedPool.map((item) => (
                         <tr
                           key={item.id}
                           className="hover:bg-[var(--xq-bg-elevated)]/50 transition-colors"
@@ -1273,7 +1383,7 @@ export function ContentPublishingView({
 
                 {/* Mobile cards */}
                 <div className="md:hidden divide-y divide-[var(--xq-border)]">
-                  {filteredPool.map((item) => (
+                  {pagedPool.map((item) => (
                     <div key={item.id} className="p-4 space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -1332,6 +1442,35 @@ export function ContentPublishingView({
                     </div>
                   ))}
                 </div>
+
+                {/* Pool pagination bar */}
+                {filteredPool.length > POOL_PAGE_SIZE && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/50 px-4 py-3 sm:px-5 text-[12px] text-[var(--xq-text-muted)]">
+                    <span className="font-mono-num">
+                      共 {filteredPool.length} 道 · 第 {safePoolPage} / {poolTotalPages} 页
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={safePoolPage <= 1}
+                        onClick={() => setPoolPage((p) => Math.max(1, p - 1))}
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-2.5 text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40 transition-colors"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        上一页
+                      </button>
+                      <button
+                        type="button"
+                        disabled={safePoolPage >= poolTotalPages}
+                        onClick={() => setPoolPage((p) => Math.min(poolTotalPages, p + 1))}
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-2.5 text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40 transition-colors"
+                      >
+                        下一页
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </section>
@@ -1995,6 +2134,14 @@ export function ContentPublishingView({
                               </button>
                               <button
                                 type="button"
+                                onClick={() => openEditPackModal(pack)}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] hover:border-[var(--xq-border-strong)] transition-colors whitespace-nowrap"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                编辑
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => handleTogglePackStatus(pack)}
                                 className="inline-flex min-h-[32px] items-center rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] whitespace-nowrap"
                               >
@@ -2047,6 +2194,14 @@ export function ContentPublishingView({
                         >
                           <BookOpen className="h-4 w-4" />
                           管理棋谱 ({pack.gamesCount})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditPackModal(pack)}
+                          aria-label={`编辑谱包 ${pack.title}`}
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[var(--xq-border)] text-[var(--xq-text-secondary)]"
+                        >
+                          <Pencil className="h-4 w-4" />
                         </button>
                         <button
                           type="button"
@@ -2295,6 +2450,139 @@ export function ContentPublishingView({
                 {boardPreview.hint}
               </p>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== EDIT PACK METADATA MODAL ==================== */}
+      {editingPack && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] p-0 sm:p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !savingPackEdit) setEditingPack(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`编辑谱包 ${editingPack.title}`}
+            className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 shadow-2xl pb-safe"
+          >
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div className="min-w-0">
+                <h3 className="text-[15px] font-semibold text-[var(--xq-text-primary)] truncate">
+                  编辑谱包信息
+                </h3>
+                <p className="font-mono-num mt-0.5 text-[12px] text-[var(--xq-text-muted)] truncate">
+                  {editingPack.slug} · v{editingPack.version}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !savingPackEdit && setEditingPack(null)}
+                aria-label="关闭编辑谱包弹窗"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--xq-text-muted)] hover:bg-[var(--xq-bg-elevated)] hover:text-[var(--xq-text-primary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePackEdit} className="space-y-3.5">
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
+                  谱包名称 *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editPackTitle}
+                  onChange={(e) => setEditPackTitle(e.target.value)}
+                  className="min-h-[40px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
+                  副标题
+                </label>
+                <input
+                  type="text"
+                  value={editPackSubtitle}
+                  onChange={(e) => setEditPackSubtitle(e.target.value)}
+                  placeholder="例如：明代经典中炮杀法集锦"
+                  className="min-h-[40px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
+                    分类
+                  </label>
+                  <SelectDropdown
+                    value={editPackCategory}
+                    options={PACK_CATEGORY_OPTIONS}
+                    onChange={(val) => setEditPackCategory(val)}
+                    ariaLabel="谱包分类"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
+                    访问权限
+                  </label>
+                  <SelectDropdown
+                    value={editPackTier}
+                    options={PACK_TIER_OPTIONS}
+                    onChange={(val) => setEditPackTier(val)}
+                    ariaLabel="谱包权限"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
+                  标签（逗号分隔）
+                </label>
+                <input
+                  type="text"
+                  value={editPackTags}
+                  onChange={(e) => setEditPackTags(e.target.value)}
+                  placeholder="例如：古谱, 杀法, 中炮"
+                  className="min-h-[40px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
+                  简介说明
+                </label>
+                <textarea
+                  rows={3}
+                  value={editPackDescription}
+                  onChange={(e) => setEditPackDescription(e.target.value)}
+                  placeholder="简要介绍本谱包的适用水平与亮点..."
+                  className="w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] p-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={savingPackEdit}
+                  onClick={() => setEditingPack(null)}
+                  className="min-h-[40px] rounded-lg border border-[var(--xq-border-strong)] px-4 text-[13px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPackEdit}
+                  className="min-h-[40px] rounded-lg bg-[var(--xq-accent-bg)] px-4 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-50"
+                >
+                  {savingPackEdit ? '保存中...' : '保存修改'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

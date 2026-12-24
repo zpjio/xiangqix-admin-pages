@@ -21,6 +21,7 @@ import type {
   ContentPackGame,
   CreateBillingSkuPayload,
   CreateContentPackPayload,
+  UpdateContentPackPayload,
   DailyPuzzleOverride,
   DailyPuzzleResolution,
   DownloadCategory,
@@ -116,6 +117,7 @@ export interface AdminApiClient {
   ): Promise<void>;
   getContentPacks(): Promise<{ packs: ContentPack[] }>;
   createContentPack(payload: CreateContentPackPayload): Promise<{ pack: ContentPack }>;
+  updateContentPack(packId: string, payload: UpdateContentPackPayload): Promise<{ pack: ContentPack }>;
   updateContentPackStatus(packId: string, status: PackStatus): Promise<void>;
   deleteContentPack(packId: string): Promise<void>;
   getPackGames(packId: string): Promise<{ games: ContentPackGame[] }>;
@@ -142,7 +144,7 @@ export interface AdminApiClient {
   upsertTrainingPuzzle(
     item: UpsertTrainingPuzzleInput,
   ): Promise<{ item: TrainingPuzzleItem }>;
-  deleteTrainingPuzzle(itemKey: string): Promise<void>;
+  deleteTrainingPuzzle(itemKey: string, hard?: boolean): Promise<void>;
   getAuditLogs(
     params?:
       | number
@@ -471,6 +473,16 @@ export class LiveAdminApiClient implements AdminApiClient {
     });
   }
 
+  updateContentPack(packId: string, payload: UpdateContentPackPayload) {
+    return this.request<{ pack: ContentPack }>(
+      `/v1/admin/content/packs/${encodeURIComponent(packId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
   async updateContentPackStatus(packId: string, status: PackStatus) {
     await this.request(`/v1/admin/content/packs/${encodeURIComponent(packId)}`, {
       method: 'PATCH',
@@ -584,8 +596,9 @@ export class LiveAdminApiClient implements AdminApiClient {
     });
   }
 
-  async deleteTrainingPuzzle(itemKey: string) {
-    await this.request(`/v1/admin/content/training-puzzles/${encodeURIComponent(itemKey)}`, {
+  async deleteTrainingPuzzle(itemKey: string, hard = false) {
+    const qs = hard ? '?hard=true' : '';
+    await this.request(`/v1/admin/content/training-puzzles/${encodeURIComponent(itemKey)}${qs}`, {
       method: 'DELETE',
     });
   }
