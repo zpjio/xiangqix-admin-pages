@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Eye, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Eye, Search, Trash2, X } from 'lucide-react';
 import { getHardDeleteConfirmToken } from '../lib/adminLogic';
 import {
   formatBytes,
@@ -24,6 +24,7 @@ interface SyncRecordsViewProps {
   refreshSignal: number;
   initialUserFilter?: string;
   onClearInitialUserFilter?: () => void;
+  onInspectUser?: (userId: string) => void;
   onNotify: (message: string, tone?: ToastItem['tone']) => void;
   onDataMutated: () => void;
 }
@@ -43,12 +44,17 @@ export function SyncRecordsView({
   refreshSignal,
   initialUserFilter = '',
   onClearInitialUserFilter,
+  onInspectUser,
   onNotify,
   onDataMutated,
 }: SyncRecordsViewProps) {
+  const PAGE_SIZE = 50;
+  const [userFilterInput, setUserFilterInput] = useState(initialUserFilter);
   const [userFilter, setUserFilter] = useState(initialUserFilter);
   const [entityType, setEntityType] = useState('');
   const [includeDeleted, setIncludeDeleted] = useState(false);
+  const [page, setPage] = useState(0);
+  const [total, setTotal] = useState(0);
   const [records, setRecords] = useState<SyncRecordSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -71,27 +77,44 @@ export function SyncRecordsView({
 
   useEffect(() => {
     if (initialUserFilter) {
+      setUserFilterInput(initialUserFilter);
       setUserFilter(initialUserFilter);
+      setPage(0);
       onClearInitialUserFilter?.();
     }
   }, [initialUserFilter, onClearInitialUserFilter]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (userFilterInput.trim() !== userFilter) {
+        setUserFilter(userFilterInput.trim());
+        setPage(0);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [userFilterInput, userFilter]);
 
   const loadRecords = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
+      const q = userFilter.trim();
       const res = await api.getSyncRecords({
-        userId: userFilter.trim() || undefined,
+        q: q || undefined,
         entityType: entityType || undefined,
         includeDeleted,
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
       });
-      setRecords(res.records || []);
+      const list = res.records || [];
+      setRecords(list);
+      setTotal(typeof res.total === 'number' ? res.total : list.length);
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载云端同步数据失败');
     } finally {
       setLoading(false);
     }
-  }, [api, userFilter, entityType, includeDeleted]);
+  }, [api, userFilter, entityType, includeDeleted, page]);
 
   useEffect(() => {
     loadRecords();
@@ -186,7 +209,8 @@ export function SyncRecordsView({
       .filter((x) => x.matched);
   }, [inspectDetail, jsonSearch]);
 
-  const hasFilters = Boolean(userFilter.trim() || entityType || includeDeleted);
+  const hasFilters = Boolean(userFilterInput.trim() || userFilter.trim() || entityType || includeDeleted);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
     <div className="space-y-4">
@@ -203,16 +227,20 @@ export function SyncRecordsView({
             />
             <input
               type="search"
-              value={userFilter}
-              onChange={(e) => setUserFilter(e.target.value)}
-              aria-label="按用户 UUID 或昵称筛选云端同步记录"
-              placeholder="按用户 UUID 或昵称筛选..."
+              value={userFilterInput}
+              onChange={(e) => setUserFilterInput(e.target.value)}
+              aria-label="按用户 UUID、昵称、实体 ID 或设备 ID 筛选云端同步记录"
+              placeholder="按用户 UUID、昵称、实体 ID 或设备 ID 筛选..."
               className="font-mono-num w-full min-h-[42px] md:min-h-[38px] rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-9 pr-8 py-2 text-[13px]"
             />
-            {userFilter && (
+            {userFilterInput && (
               <button
                 type="button"
-                onClick={() => setUserFilter('')}
+                onClick={() => {
+                  setUserFilterInput('');
+                  setUserFilter('');
+                  setPage(0);
+                }}
                 aria-label="清空用户筛选"
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]"
               >
@@ -226,7 +254,7 @@ export function SyncRecordsView({
               ariaLabel="按实体类型筛选"
               value={entityType}
               options={ENTITY_OPTIONS}
-              onChange={setEntityType}
+              onChange={(val) => { setEntityType(val); setPage(0); }}
               minMenuWidth={224}
               className="w-full sm:w-[184px]"
             />
@@ -235,7 +263,7 @@ export function SyncRecordsView({
               <input
                 type="checkbox"
                 checked={includeDeleted}
-                onChange={(e) => setIncludeDeleted(e.target.checked)}
+                onChange={(e) => { setIncludeDeleted(e.target.checked); setPage(0); }}
                 className="h-4 w-4 accent-[var(--xq-accent-bg)]"
               />
               <span>含已删除墓碑</span>
@@ -245,9 +273,11 @@ export function SyncRecordsView({
               <button
                 type="button"
                 onClick={() => {
+                  setUserFilterInput('');
                   setUserFilter('');
                   setEntityType('');
                   setIncludeDeleted(false);
+                  setPage(0);
                 }}
                 className="min-h-[36px] px-2 text-[12px] text-[var(--xq-text-muted)] hover:text-[var(--xq-accent)]"
               >
@@ -258,7 +288,7 @@ export function SyncRecordsView({
         </div>
 
         <div className="flex items-center justify-between text-[12px] text-[var(--xq-text-muted)]">
-          <span className="font-mono-num">共检索到 {records.length} 条同步实体</span>
+          <span className="font-mono-num">共检索到 {total.toLocaleString()} 条同步实体{total > PAGE_SIZE ? `（第 ${page + 1}/${totalPages} 页）` : ''}</span>
           <span className="hidden md:inline">棋谱记录支持打开微型象棋盘步进核验</span>
         </div>
       </section>
@@ -318,11 +348,28 @@ export function SyncRecordsView({
                             : 'hover:bg-[var(--xq-bg-elevated)]/50'
                         }`}
                       >
-                        <td className="py-2.5 px-4">
+                        <td
+                          className="py-2.5 px-4"
+                          onClick={(e) => {
+                            if (onInspectUser) e.stopPropagation();
+                          }}
+                        >
                           <div className="font-medium text-[var(--xq-text-primary)]">{r.nickname}</div>
-                          <div className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
-                            {truncateId(r.userId, 8, 4)}
-                          </div>
+                          {onInspectUser ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspectUser(r.userId)}
+                              title={`查看用户 ${r.userId}`}
+                              className="inline-flex items-center gap-1 font-mono-num text-[11px] text-[var(--xq-accent)] hover:underline cursor-pointer"
+                            >
+                              <span>{truncateId(r.userId, 8, 4)}</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </button>
+                          ) : (
+                            <div className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                              {truncateId(r.userId, 8, 4)}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="text-[12px] font-medium text-[var(--xq-celadon)]">
@@ -479,6 +526,35 @@ export function SyncRecordsView({
             ))
           )}
         </section>
+      )}
+
+      {/* Pagination Bar */}
+      {!error && total > PAGE_SIZE && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-4 py-2.5 text-[12px] text-[var(--xq-text-secondary)]">
+          <span className="font-mono-num">
+            共 {total.toLocaleString()} 条 · 第 {page + 1} / {totalPages} 页
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 0 || loading}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>上一页</span>
+            </button>
+            <button
+              type="button"
+              disabled={page + 1 >= totalPages || loading}
+              onClick={() => setPage((p) => p + 1)}
+              className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40"
+            >
+              <span>下一页</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Cloud Sync Record Inspector Drawer (640px Desktop / Bottom Sheet Mobile) */}

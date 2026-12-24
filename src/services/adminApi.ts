@@ -101,9 +101,12 @@ export interface AdminApiClient {
   }): Promise<RedeemSimulateResponse>;
   getSyncRecords(params: {
     userId?: string;
+    q?: string;
     entityType?: string;
     includeDeleted?: boolean;
-  }): Promise<{ records: SyncRecordSummary[] }>;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ total?: number; records: SyncRecordSummary[] }>;
   getSyncRecordDetail(
     userId: string,
     entityType: SyncEntityType,
@@ -442,13 +445,25 @@ export class LiveAdminApiClient implements AdminApiClient {
     };
   }
 
-  getSyncRecords(params: { userId?: string; entityType?: string; includeDeleted?: boolean }) {
+  getSyncRecords(params: {
+    userId?: string;
+    q?: string;
+    entityType?: string;
+    includeDeleted?: boolean;
+    limit?: number;
+    offset?: number;
+  }) {
     const sp = new URLSearchParams();
     if (params.userId) sp.set('userId', params.userId);
+    if (params.q) sp.set('q', params.q);
     if (params.entityType) sp.set('entityType', params.entityType);
     if (params.includeDeleted) sp.set('includeDeleted', 'true');
+    if (typeof params.limit === 'number') sp.set('limit', String(params.limit));
+    if (typeof params.offset === 'number' && params.offset > 0) {
+      sp.set('offset', String(params.offset));
+    }
     const qs = sp.toString();
-    return this.request<{ records: SyncRecordSummary[] }>(
+    return this.request<{ total?: number; records: SyncRecordSummary[] }>(
       `/v1/admin/sync-records${qs ? `?${qs}` : ''}`,
     );
   }

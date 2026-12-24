@@ -197,6 +197,52 @@ export function DownloadStatsView({
     });
   }, [versionGroups]);
 
+  const globalVersionSummary = useMemo(() => {
+    if (stats?.byVersion && stats.byVersion.length > 0) {
+      return {
+        count: stats.byVersion.length,
+        topVersion: stats.byVersion[0].version,
+        topCount: stats.byVersion[0].count,
+      };
+    }
+    const map = new Map<string, number>();
+    for (const f of stats?.byFile ?? []) {
+      const ver = versionOfKey(f.fileKey);
+      map.set(ver, (map.get(ver) ?? 0) + f.count);
+    }
+    const sorted = Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+    return {
+      count: sorted.length,
+      topVersion: sorted[0]?.[0] ?? null,
+      topCount: sorted[0]?.[1] ?? 0,
+    };
+  }, [stats]);
+
+  const handleExportFilesCsv = () => {
+    const csvCell = (val: unknown): string => {
+      const s = String(val ?? '');
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = ['版本', '对象路径', '文件名', '下载次数', '占比(%)', '最近下载时间'];
+    const rows = filteredFiles.map((f) => [
+      versionOfKey(f.fileKey),
+      f.fileKey,
+      fileNameOf(f.fileKey),
+      f.count,
+      percentStr(f.count, total),
+      new Date(f.lastAt).toISOString(),
+    ]);
+    const csv = '\uFEFF' + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `download-stats-${category}-${days}d.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify?.(`已导出 ${filteredFiles.length} 条下载文件明细 CSV`, 'success');
+  };
+
   const toggleVersion = (version: string) => {
     setExpandedVersions((prev) => ({ ...prev, [version]: !prev[version] }));
   };
@@ -366,14 +412,14 @@ export function DownloadStatsView({
             <span>活跃版本 / 文件</span>
           </div>
           <div className="font-mono-num mt-2 text-[26px] font-bold leading-none">
-            {busy ? '…' : `${versionGroups.length}`}
+            {busy ? '…' : `${globalVersionSummary.count}`}
             <span className="ml-1.5 text-[13px] font-normal text-[var(--xq-text-muted)]">
               / {stats?.byFile.length ?? 0} 文件
             </span>
           </div>
           <div className="mt-2 text-[11px] text-[var(--xq-text-muted)] truncate">
-            {versionGroups[0]
-              ? `主力 ${versionGroups[0].version}（${percentStr(versionGroups[0].count, total)}%）`
+            {globalVersionSummary.topVersion
+              ? `主力 ${globalVersionSummary.topVersion}（${percentStr(globalVersionSummary.topCount, total)}%）`
               : '暂无活跃版本'}
           </div>
         </div>
@@ -601,18 +647,29 @@ export function DownloadStatsView({
             </span>
           </div>
 
-          <div className="relative w-full sm:w-[240px]">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--xq-text-muted)]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={fileQuery}
-              onChange={(e) => setFileQuery(e.target.value)}
-              placeholder="筛选版本号或文件名…"
-              className="w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-8 pr-3 py-1.5 text-[12px] text-[var(--xq-text-primary)] outline-none focus:border-[var(--xq-accent)]"
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:w-[240px]">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--xq-text-muted)]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={fileQuery}
+                onChange={(e) => setFileQuery(e.target.value)}
+                placeholder="筛选版本号或文件名…"
+                className="w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-8 pr-3 py-1.5 text-[12px] text-[var(--xq-text-primary)] outline-none focus:border-[var(--xq-accent)]"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={filteredFiles.length === 0}
+              onClick={handleExportFilesCsv}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-1.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>导出 CSV</span>
+            </button>
           </div>
         </div>
 

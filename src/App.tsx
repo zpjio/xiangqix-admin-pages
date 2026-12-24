@@ -344,6 +344,7 @@ export default function App() {
             refreshSignal={refreshSignal}
             initialUserFilter={pendingSyncUserFilter}
             onClearInitialUserFilter={() => setPendingSyncUserFilter('')}
+            onInspectUser={handleInspectUserFromAnywhere}
             onNotify={pushToast}
             onDataMutated={handleDataMutated}
           />
