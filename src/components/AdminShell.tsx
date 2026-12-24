@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Activity,
   BellRing,
@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AdminTab, ThemeMode } from '../types/admin';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface AdminShellProps {
   activeTab: AdminTab;
@@ -103,6 +104,19 @@ export function AdminShell({
 }: AdminShellProps) {
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    if (!navDrawerOpen && !mobileMoreOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNavDrawerOpen(false);
+        setMobileMoreOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navDrawerOpen, mobileMoreOpen]);
 
   const currentNav = ALL_NAV_ITEMS.find((n) => n.id === activeTab) || ALL_NAV_ITEMS[0];
   const isMoreTabActive = MOBILE_MORE_ITEMS.some((n) => n.id === activeTab);
@@ -127,7 +141,7 @@ export function AdminShell({
         </button>
         <button
           type="button"
-          onClick={onLogout}
+          onClick={() => setLogoutConfirmOpen(true)}
           className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-crimson)]/35 bg-[var(--xq-crimson-soft)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--xq-crimson)] hover:brightness-110 transition-all whitespace-nowrap"
         >
           <LogOut className="h-3.5 w-3.5" />
@@ -410,6 +424,21 @@ export function AdminShell({
           </button>
         </div>
       </nav>
+
+      <ConfirmDialog
+        open={logoutConfirmOpen}
+        title="确认退出管理会话？"
+        description="退出后将立即清除本地会话令牌，重新进入需要再次验证管理员密钥。"
+        danger
+        confirmLabel="确认退出"
+        onConfirm={() => {
+          setLogoutConfirmOpen(false);
+          setNavDrawerOpen(false);
+          setMobileMoreOpen(false);
+          onLogout();
+        }}
+        onCancel={() => setLogoutConfirmOpen(false)}
+      />
     </div>
   );
 }

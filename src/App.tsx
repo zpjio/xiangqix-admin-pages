@@ -30,6 +30,27 @@ import type {
 
 const THEME_STORAGE_KEY = 'xqx_admin_theme_v1';
 
+const VALID_ADMIN_TABS: ReadonlySet<AdminTab> = new Set<AdminTab>([
+  'overview',
+  'users',
+  'orders',
+  'commercialization',
+  'ai',
+  'vision',
+  'messages',
+  'codes',
+  'sync',
+  'content',
+  'downloads',
+  'audit',
+]);
+
+function readTabFromHash(): AdminTab {
+  if (typeof window === 'undefined') return 'overview';
+  const raw = window.location.hash.replace(/^#/, '').trim() as AdminTab;
+  return VALID_ADMIN_TABS.has(raw) ? raw : 'overview';
+}
+
 function readInitialTheme(): ThemeMode {
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
@@ -47,7 +68,7 @@ export default function App() {
   );
   const [authError, setAuthError] = useState<string>('');
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [activeTab, setActiveTab] = useState<AdminTab>(readTabFromHash);
   const [accessMode, setAccessMode] = useState<string>('public');
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -126,6 +147,23 @@ export default function App() {
     }
   }, [theme]);
 
+  // Sync activeTab <-> URL hash so F5 refresh and browser back/forward preserve current module
+  useEffect(() => {
+    if (!authenticated) return;
+    const expected = `#${activeTab}`;
+    if (window.location.hash !== expected) {
+      window.location.hash = expected;
+    }
+  }, [authenticated, activeTab]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setActiveTab(readTabFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   const handleUnauthorized = useCallback((msg: string) => {
     setAuthenticated(false);
     setAuthError(msg);
@@ -186,7 +224,21 @@ export default function App() {
     setStoredSessionToken('');
     setAuthenticated(false);
     setOverview(null);
+    setRecentLogs([]);
+    setOverviewError(null);
+    setPendingUserStatusFilter(undefined);
+    setPendingUserPlanFilter(undefined);
+    setExternalOpenUserId(null);
+    setPendingSyncUserFilter('');
+    setPendingAuditAnomalies(false);
+    setPendingAuditQuery('');
+    setPendingOrderSubTab(undefined);
+    setPendingOrderStatus(undefined);
+    setPendingCommercialSubTab(undefined);
     setActiveTab('overview');
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
     pushToast('已安全退出管理会话', 'info');
   };
 

@@ -35,11 +35,15 @@ export function DownloadChannelView({
   const [cdnBase, setCdnBase] = useState('');
   const [authKeyA, setAuthKeyA] = useState('');
   const [authKeyB, setAuthKeyB] = useState('');
+  const [clearKeyA, setClearKeyA] = useState(false);
+  const [clearKeyB, setClearKeyB] = useState(false);
 
   const applyToForm = useCallback((cfg: DownloadChannel) => {
     setCdnBase(cfg.cdnBase || '');
     setAuthKeyA('');
     setAuthKeyB('');
+    setClearKeyA(false);
+    setClearKeyB(false);
   }, []);
 
   const load = useCallback(async () => {
@@ -98,8 +102,16 @@ export function DownloadChannelView({
       } = {
         cdnBase: trimmedBase,
       };
-      if (authKeyA.trim()) payload.cdnAuthKeyA = authKeyA.trim();
-      if (authKeyB.trim()) payload.cdnAuthKeyB = authKeyB.trim();
+      if (clearKeyA) {
+        payload.cdnAuthKeyA = '';
+      } else if (authKeyA.trim()) {
+        payload.cdnAuthKeyA = authKeyA.trim();
+      }
+      if (clearKeyB) {
+        payload.cdnAuthKeyB = '';
+      } else if (authKeyB.trim()) {
+        payload.cdnAuthKeyB = authKeyB.trim();
+      }
       const updated = await api.updateDownloadChannel(payload);
       setChannel(updated);
       applyToForm(updated);
@@ -113,11 +125,13 @@ export function DownloadChannelView({
     } finally {
       setSaving(false);
     }
-  }, [api, cdnBase, authKeyA, authKeyB, applyToForm, onNotify]);
+  }, [api, cdnBase, authKeyA, authKeyB, clearKeyA, clearKeyB, applyToForm, onNotify]);
 
   const currentMode = channel?.mode ?? 'ecs';
   const isCdn = currentMode === 'cdn';
-  const configReady = Boolean(channel?.cdnBase && channel?.cdnAuthConfigured);
+  const hasCdnBase = Boolean(channel?.cdnBase);
+  const hasAuthKeyA = Boolean(channel?.cdnAuthConfigured);
+  const hasAuthKeyB = Boolean(channel?.cdnAuthKeyBConfigured);
 
   return (
     <section
@@ -150,7 +164,8 @@ export function DownloadChannelView({
               </span>
               {channel && (
                 <span className="text-[11px] text-[var(--xq-text-muted)]">
-                  {channel.cdnAuthConfigured ? 'URL 鉴权已开启' : '未配置 URL 鉴权'}
+                  {hasAuthKeyA ? 'URL 鉴权已开启（主钥 A）' : '未配置 URL 鉴权'}
+                  {hasAuthKeyB ? ' · 备钥 B 已配置' : ''}
                 </span>
               )}
             </div>
@@ -159,10 +174,16 @@ export function DownloadChannelView({
                 ? `当前 302 跳转至 ${channel?.cdnBase || '未配置域名'}，节省 ECS 带宽`
                 : '当前经 ECS 从 OSS 内网流式转发，公网走 ECS 固定带宽'}
             </p>
-            {isCdn && !configReady && (
+            {isCdn && !hasCdnBase && (
               <p className="mt-1 flex items-center gap-1.5 text-[12px] font-medium text-[var(--xq-crimson)]">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                CDN 参数未配置完整，当前下载将回落 ECS。请点「参数配置」补全。
+                未配置 CDN 加速域名，当前下载将回落 ECS。请点「参数配置」补全。
+              </p>
+            )}
+            {isCdn && hasCdnBase && !hasAuthKeyA && (
+              <p className="mt-1 flex items-center gap-1.5 text-[12px] font-medium text-[var(--xq-amber)]">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                当前为 CDN 无鉴权直跳模式（不会回落 ECS），建议配置主密钥 A 防止盗链。
               </p>
             )}
           </div>
@@ -222,7 +243,7 @@ export function DownloadChannelView({
       {showConfig && (
         <div className="mt-4 border-t border-[var(--xq-border)] pt-4">
           <p className="mb-3 text-[12px] leading-relaxed text-[var(--xq-text-muted)]">
-            填写阿里云 CDN 域名（须 <code className="font-mono-num">https://</code>）与 URL 鉴权密钥；密钥不回显明文，留空表示保留原值。版本清单由 <code className="font-mono-num">version.json</code> 自动维护。
+            填写阿里云 CDN 域名（须 <code className="font-mono-num">https://</code>）与 URL 鉴权密钥。主密钥 A 用于生成当前签名，备密钥 B 用于阿里云控制台平滑轮换；密钥不回显明文，留空保留原值，勾选清空可在保存时清除。版本清单由 <code className="font-mono-num">version.json</code> 自动维护。
           </p>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block">
@@ -238,53 +259,117 @@ export function DownloadChannelView({
               />
             </label>
 
-            <label className="block">
-              <span className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
-                鉴权密钥 A（留空保留原值）
-              </span>
+            <div className="block">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="cdn-auth-key-a"
+                  className="text-[12px] font-medium text-[var(--xq-text-secondary)]"
+                >
+                  主密钥 A（签名用）
+                </label>
+                <span
+                  className={`text-[11px] ${
+                    hasAuthKeyA ? 'text-[var(--xq-jade)]' : 'text-[var(--xq-text-muted)]'
+                  }`}
+                >
+                  {hasAuthKeyA ? '已配置' : '未配置'}
+                </span>
+              </div>
               <div className="relative">
                 <input
+                  id="cdn-auth-key-a"
                   type={showKeyA ? 'text' : 'password'}
                   value={authKeyA}
-                  onChange={(e) => setAuthKeyA(e.target.value)}
-                  placeholder="••••••••"
+                  disabled={clearKeyA}
+                  onChange={(e) => {
+                    setAuthKeyA(e.target.value);
+                    if (clearKeyA) setClearKeyA(false);
+                  }}
+                  placeholder={clearKeyA ? '保存时将清空密钥 A' : hasAuthKeyA ? '留空保留原值' : '输入新密钥 A'}
                   autoComplete="new-password"
-                  className="w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-3 pr-9 py-2 text-[13px] text-[var(--xq-text-primary)] outline-none focus:border-[var(--xq-accent)]"
+                  className="w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-3 pr-9 py-2 text-[13px] text-[var(--xq-text-primary)] outline-none focus:border-[var(--xq-accent)] disabled:opacity-50"
                 />
                 <button
                   type="button"
                   onClick={() => setShowKeyA((v) => !v)}
+                  disabled={clearKeyA}
                   aria-label={showKeyA ? '隐藏密钥 A' : '显示密钥 A'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] disabled:opacity-40"
                 >
                   {showKeyA ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
               </div>
-            </label>
+              {hasAuthKeyA && (
+                <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-[var(--xq-text-muted)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={clearKeyA}
+                    onChange={(e) => {
+                      setClearKeyA(e.target.checked);
+                      if (e.target.checked) setAuthKeyA('');
+                    }}
+                    className="h-3.5 w-3.5 accent-[var(--xq-crimson)]"
+                  />
+                  <span>保存时清空主密钥 A</span>
+                </label>
+              )}
+            </div>
 
-            <label className="block">
-              <span className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
-                鉴权密钥 B（留空保留原值）
-              </span>
+            <div className="block">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="cdn-auth-key-b"
+                  className="text-[12px] font-medium text-[var(--xq-text-secondary)]"
+                >
+                  备密钥 B（轮换备钥）
+                </label>
+                <span
+                  className={`text-[11px] ${
+                    hasAuthKeyB ? 'text-[var(--xq-jade)]' : 'text-[var(--xq-text-muted)]'
+                  }`}
+                >
+                  {hasAuthKeyB ? '已配置' : '未配置'}
+                </span>
+              </div>
               <div className="relative">
                 <input
+                  id="cdn-auth-key-b"
                   type={showKeyB ? 'text' : 'password'}
                   value={authKeyB}
-                  onChange={(e) => setAuthKeyB(e.target.value)}
-                  placeholder="••••••••"
+                  disabled={clearKeyB}
+                  onChange={(e) => {
+                    setAuthKeyB(e.target.value);
+                    if (clearKeyB) setClearKeyB(false);
+                  }}
+                  placeholder={clearKeyB ? '保存时将清空密钥 B' : hasAuthKeyB ? '留空保留原值' : '输入备密钥 B'}
                   autoComplete="new-password"
-                  className="w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-3 pr-9 py-2 text-[13px] text-[var(--xq-text-primary)] outline-none focus:border-[var(--xq-accent)]"
+                  className="w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-3 pr-9 py-2 text-[13px] text-[var(--xq-text-primary)] outline-none focus:border-[var(--xq-accent)] disabled:opacity-50"
                 />
                 <button
                   type="button"
                   onClick={() => setShowKeyB((v) => !v)}
+                  disabled={clearKeyB}
                   aria-label={showKeyB ? '隐藏密钥 B' : '显示密钥 B'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] disabled:opacity-40"
                 >
                   {showKeyB ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
               </div>
-            </label>
+              {hasAuthKeyB && (
+                <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-[var(--xq-text-muted)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={clearKeyB}
+                    onChange={(e) => {
+                      setClearKeyB(e.target.checked);
+                      if (e.target.checked) setAuthKeyB('');
+                    }}
+                    className="h-3.5 w-3.5 accent-[var(--xq-crimson)]"
+                  />
+                  <span>保存时清空备密钥 B</span>
+                </label>
+              )}
+            </div>
           </div>
           <div className="mt-3.5 flex items-center gap-2">
             <button

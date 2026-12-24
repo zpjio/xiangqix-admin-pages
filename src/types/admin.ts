@@ -51,8 +51,10 @@ export type DownloadChannelMode = 'ecs' | 'cdn';
 export interface DownloadChannel {
   mode: DownloadChannelMode;
   cdnBase: string;
-  /** 是否已配置 URL 鉴权密钥（不回显密钥明文） */
+  /** 是否已配置 URL 鉴权主密钥 A（不回显密钥明文） */
   cdnAuthConfigured: boolean;
+  /** 是否已配置 URL 鉴权备密钥 B（不回显密钥明文） */
+  cdnAuthKeyBConfigured?: boolean;
 }
 
 export interface UpdateDownloadChannelPayload {
