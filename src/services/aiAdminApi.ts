@@ -91,8 +91,17 @@ export interface AiUsageTaskRow {
   taskKey: string;
   calls: number;
   localCalls: number;
+  errorCalls?: number;
   totalTokens: number;
   costYuan: number;
+  avgLatencyMs?: number;
+}
+
+export interface AiUsageFilters {
+  status?: 'all' | 'error' | 'ok';
+  taskKey?: string;
+  engine?: 'all' | 'local' | 'cloud';
+  limit?: number;
 }
 
 export interface AiUsageLogRow {
@@ -247,10 +256,16 @@ export function fetchAiUsage(
   token: string,
   days = 7,
   apiBase = '',
-  onUnauthorized?: (msg: string) => void
+  onUnauthorized?: (msg: string) => void,
+  filters?: AiUsageFilters
 ): Promise<AiUsageResponse> {
+  const qs = new URLSearchParams({ days: String(days) });
+  if (filters?.status && filters.status !== 'all') qs.set('status', filters.status);
+  if (filters?.taskKey && filters.taskKey !== 'all') qs.set('taskKey', filters.taskKey);
+  if (filters?.engine && filters.engine !== 'all') qs.set('engine', filters.engine);
+  if (typeof filters?.limit === 'number') qs.set('limit', String(filters.limit));
   return adminRequest<AiUsageResponse>(
-    `/v1/admin/ai/usage?days=${days}`,
+    `/v1/admin/ai/usage?${qs.toString()}`,
     token,
     { method: 'GET' },
     apiBase,

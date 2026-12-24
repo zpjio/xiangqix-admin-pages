@@ -5,6 +5,7 @@ import {
   Info,
   CheckCircle2,
   Cpu,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -325,8 +326,9 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
   const [routeForm, setRouteForm] = useState<RouteFormState | null>(null);
   const [savingRouteKey, setSavingRouteKey] = useState<string | null>(null);
 
-  // Usage log filter
+  // Usage log filter (backed by server-side query)
   const [logFilter, setLogFilter] = useState<'all' | 'error' | 'cloud' | 'local'>('all');
+  const [logTaskFilter, setLogTaskFilter] = useState<string>('all');
 
   const notify = useCallback(
     (kind: 'ok' | 'err', text: string) => {
@@ -339,9 +341,20 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
+      const usageFilters = {
+        status: logFilter === 'error' ? ('error' as const) : ('all' as const),
+        engine:
+          logFilter === 'cloud'
+            ? ('cloud' as const)
+            : logFilter === 'local'
+            ? ('local' as const)
+            : ('all' as const),
+        taskKey: logTaskFilter !== 'all' ? logTaskFilter : undefined,
+        limit: logFilter === 'error' ? 200 : 100,
+      };
       const [cfg, usg] = await Promise.all([
         fetchAiConfig(token, apiBase, onUnauthorized),
-        fetchAiUsage(token, days, apiBase, onUnauthorized),
+        fetchAiUsage(token, days, apiBase, onUnauthorized, usageFilters),
       ]);
       setConfig(cfg);
       setUsage(usg);
@@ -350,7 +363,7 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [token, apiBase, days, notify, onUnauthorized]);
+  }, [token, apiBase, days, logFilter, logTaskFilter, notify, onUnauthorized]);
 
   useEffect(() => {
     void loadAll();
@@ -386,6 +399,14 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
     const map = new Map<string, string>();
     for (const r of config?.routes ?? []) {
       map.set(r.taskKey, r.displayName);
+    }
+    return map;
+  }, [config?.routes]);
+
+  const routeByKeyMap = useMemo(() => {
+    const map = new Map<string, AiTaskRouteDto>();
+    for (const r of config?.routes ?? []) {
+      map.set(r.taskKey, r);
     }
     return map;
   }, [config?.routes]);
@@ -521,6 +542,10 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
       notify('err', '已选择主供应商时，请填写或点选主模型名');
       return;
     }
+    if (routeForm.fallbackProviderId && !routeForm.fallbackModelName.trim()) {
+      notify('err', '已选择备用供应商时，请填写或点选备用模型名');
+      return;
+    }
     setSavingRouteKey(editingRouteKey);
     try {
       await updateAiRoute(
@@ -567,12 +592,61 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
   );
 
   const filteredLogs = useMemo(() => {
-    const logs = usage?.recentLogs ?? [];
+    let logs = usage?.recentLogs ?? [];
+    if (logTaskFilter !== 'all') logs = logs.filter((l) => l.taskKey === logTaskFilter);
     if (logFilter === 'error') return logs.filter((l) => l.status !== 'ok');
     if (logFilter === 'cloud') return logs.filter((l) => l.engineUsed !== 'local_onnx');
     if (logFilter === 'local') return logs.filter((l) => l.engineUsed === 'local_onnx');
     return logs;
-  }, [usage?.recentLogs, logFilter]);
+  }, [usage?.recentLogs, logFilter, logTaskFilter]);
+
+  const handleExportLogsCsv = () => {
+    const csvCell = (val: unknown): string => {
+      const s = String(val ?? '');
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = [
+      '时间',
+      '场景',
+      'taskKey',
+      '用户ID',
+      '引擎',
+      '供应商',
+      '模型',
+      '输入Tokens',
+      '输出Tokens',
+      '总Tokens',
+      '费用(元)',
+      '耗时(ms)',
+      '状态',
+      '错误码',
+    ];
+    const rows = filteredLogs.map((log) => [
+      new Date(log.createdAt).toISOString(),
+      routeNameMap.get(log.taskKey) || log.taskKey,
+      log.taskKey,
+      log.userId || '',
+      log.engineUsed,
+      log.providerId || '',
+      log.modelName || '',
+      log.promptTokens,
+      log.completionTokens,
+      log.totalTokens,
+      (log.costFen / 100).toFixed(4),
+      log.latencyMs,
+      log.status,
+      log.errorCode || '',
+    ]);
+    const csv = '\uFEFF' + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ai-usage-logs-${days}d.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('ok', `已导出 ${filteredLogs.length} 条 AI 调用明细 CSV`);
+  };
 
   const maxDailyCalls = useMemo(() => {
     const rows = usage?.byDay ?? [];
@@ -1113,33 +1187,59 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
                       <tr className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-elevated)]/60 text-[var(--xq-text-muted)]">
                         <th className="px-3 py-2 font-medium">场景</th>
                         <th className="px-3 py-2 font-medium text-right">总调用 / 本地</th>
+                        <th className="px-3 py-2 font-medium text-right">均耗 / 异常</th>
                         <th className="px-3 py-2 font-medium text-right">Tokens</th>
-                        <th className="px-3 py-2 font-medium text-right">花费</th>
+                        <th className="px-3 py-2 font-medium text-right">花费 / 日预算</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--xq-border)]">
-                      {(usage?.byTask ?? []).map((row) => (
-                        <tr key={row.taskKey} className="hover:bg-[var(--xq-bg-elevated)]/40">
-                          <td className="px-3 py-2">
-                            <div className="font-medium text-[var(--xq-text-primary)]">
-                              {routeNameMap.get(row.taskKey) || row.taskKey}
-                            </div>
-                            <div className="font-mono-num text-[10px] text-[var(--xq-text-muted)]">
-                              {row.taskKey}
-                            </div>
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono-num text-[var(--xq-text-primary)]">
-                            {row.calls.toLocaleString()}
-                            <span className="text-[var(--xq-jade)]"> / {row.localCalls}</span>
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono-num text-[var(--xq-text-secondary)]">
-                            {row.totalTokens.toLocaleString()}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono-num font-medium text-[var(--xq-accent)]">
-                            ¥{row.costYuan.toFixed(4)}
-                          </td>
-                        </tr>
-                      ))}
+                      {(usage?.byTask ?? []).map((row) => {
+                        const routeCfg = routeByKeyMap.get(row.taskKey);
+                        const errCalls = row.errorCalls ?? 0;
+                        return (
+                          <tr key={row.taskKey} className="hover:bg-[var(--xq-bg-elevated)]/40">
+                            <td className="px-3 py-2">
+                              <div className="font-medium text-[var(--xq-text-primary)]">
+                                {routeNameMap.get(row.taskKey) || row.taskKey}
+                              </div>
+                              <div className="font-mono-num text-[10px] text-[var(--xq-text-muted)]">
+                                {row.taskKey}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono-num text-[var(--xq-text-primary)]">
+                              {row.calls.toLocaleString()}
+                              <span className="text-[var(--xq-jade)]"> / {row.localCalls}</span>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono-num">
+                              <span className="text-[var(--xq-text-secondary)]">
+                                {row.avgLatencyMs ?? 0}ms
+                              </span>
+                              <span
+                                className={
+                                  errCalls > 0
+                                    ? 'ml-1.5 font-medium text-[var(--xq-crimson)]'
+                                    : 'ml-1.5 text-[var(--xq-text-muted)]'
+                                }
+                              >
+                                / {errCalls}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono-num text-[var(--xq-text-secondary)]">
+                              {row.totalTokens.toLocaleString()}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono-num">
+                              <span className="font-medium text-[var(--xq-accent)]">
+                                ¥{row.costYuan.toFixed(4)}
+                              </span>
+                              {routeCfg && routeCfg.dailyBudgetFen > 0 && (
+                                <div className="text-[10px] text-[var(--xq-text-muted)]">
+                                  上限 {formatBudgetYuan(routeCfg.dailyBudgetFen)}/日
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1204,13 +1304,27 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
             </section>
           </div>
 
-          {/* 最近 30 条调用明细 */}
+          {/* 调用明细（服务端按时间窗与条件筛选） */}
           <section className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[var(--xq-text-primary)]">
-                最近 30 条调用明细
+                调用明细（近 {days === 1 ? '24h' : `${days} 天`} · 最多 {logFilter === 'error' ? 200 : 100} 条）
               </h3>
-              <div className="inline-flex rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="按场景筛选调用日志"
+                  value={logTaskFilter}
+                  onChange={(e) => setLogTaskFilter(e.target.value)}
+                  className="min-h-[30px] rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2 text-xs text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
+                >
+                  <option value="all">全部场景</option>
+                  {(config?.routes ?? []).map((r) => (
+                    <option key={r.taskKey} value={r.taskKey}>
+                      {r.displayName}
+                    </option>
+                  ))}
+                </select>
+                <div className="inline-flex rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] p-0.5 text-xs">
                 {[
                   { id: 'all' as const, label: '全部' },
                   { id: 'error' as const, label: '仅异常' },
@@ -1230,6 +1344,16 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
                     {f.label}
                   </button>
                 ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportLogsCsv}
+                  disabled={filteredLogs.length === 0}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2.5 text-xs font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40 transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>导出 CSV</span>
+                </button>
               </div>
             </div>
 
@@ -1254,6 +1378,14 @@ export const AiGatewayView: React.FC<AiGatewayViewProps> = ({
                       </td>
                       <td className="px-3 py-2 text-[var(--xq-text-primary)]">
                         <div>{routeNameMap.get(log.taskKey) || log.taskKey}</div>
+                        {log.userId && (
+                          <div
+                            title={log.userId}
+                            className="font-mono-num text-[10px] text-[var(--xq-text-muted)]"
+                          >
+                            {log.userId.slice(0, 8)}…
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         <span
