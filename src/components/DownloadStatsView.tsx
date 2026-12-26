@@ -15,6 +15,7 @@ import { formatDateTime } from '../lib/format';
 import type { AdminApiClient } from '../services/adminApi';
 import type {
   DownloadCategory,
+  DownloadDayStat,
   DownloadFileStat,
   DownloadStats,
   ToastItem,
@@ -34,6 +35,49 @@ const CATEGORY_OPTIONS: { id: DownloadCategory; label: string }[] = [
   { id: 'weights', label: 'AI 权重' },
   { id: 'all', label: '全部对象' },
 ];
+
+type TrendPlatformFilter = 'all' | 'windows' | 'macos' | 'linux' | 'other';
+
+const PLATFORM_SERIES: {
+  id: 'windows' | 'macos' | 'linux' | 'other';
+  label: string;
+  shortLabel: string;
+  fill: string;
+  dotClass: string;
+}[] = [
+  { id: 'windows', label: 'Windows', shortLabel: 'Win', fill: '#0ea5e9', dotClass: 'bg-sky-500' },
+  {
+    id: 'macos',
+    label: 'macOS',
+    shortLabel: 'macOS',
+    fill: 'var(--xq-accent-bg)',
+    dotClass: 'bg-[var(--xq-accent-bg)]',
+  },
+  { id: 'linux', label: 'Linux', shortLabel: 'Linux', fill: 'var(--xq-jade)', dotClass: 'bg-[var(--xq-jade)]' },
+  {
+    id: 'other',
+    label: '其他',
+    shortLabel: '其他',
+    fill: 'var(--xq-text-muted)',
+    dotClass: 'bg-[var(--xq-text-muted)]',
+  },
+];
+
+function bucketPlatformCounts(
+  byPlatform?: Record<string, number>,
+): Record<'windows' | 'macos' | 'linux' | 'other', number> {
+  const buckets = { windows: 0, macos: 0, linux: 0, other: 0 };
+  if (!byPlatform) return buckets;
+  for (const [key, value] of Object.entries(byPlatform)) {
+    const n = Number(value) || 0;
+    if (key === 'windows' || key === 'macos' || key === 'linux' || key === 'other') {
+      buckets[key] += n;
+    } else {
+      buckets.other += n;
+    }
+  }
+  return buckets;
+}
 
 const PLATFORM_ROWS: { id: string; label: string; barClass: string }[] = [
   { id: 'windows', label: 'Windows', barClass: 'bg-sky-500' },
@@ -98,6 +142,7 @@ export function DownloadStatsView({
   const [error, setError] = useState<string | null>(null);
 
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
+  const [trendPlatform, setTrendPlatform] = useState<TrendPlatformFilter>('all');
   const [fileQuery, setFileQuery] = useState('');
   const [expandedVersions, setExpandedVersions] = useState<Record<string, boolean>>({});
 
@@ -125,15 +170,36 @@ export function DownloadStatsView({
   const yesterday = stats?.yesterday ?? 0;
   const busy = loading && !stats;
 
+  const dayCountForChart = useCallback(
+    (d: DownloadDayStat): number => {
+      if (trendPlatform === 'all') return d.count;
+      return bucketPlatformCounts(d.byPlatform)[trendPlatform];
+    },
+    [trendPlatform],
+  );
+
+  const chartMaxDayCount = useMemo(
+    () => byDay.reduce((max, d) => Math.max(max, dayCountForChart(d)), 0),
+    [byDay, dayCountForChart],
+  );
+  const chartPeakDay = useMemo(
+    () =>
+      byDay.reduce<{ day: string; count: number } | null>((best, d) => {
+        const val = dayCountForChart(d);
+        if (!best || val > best.count) return { day: d.day, count: val };
+        return best;
+      }, null),
+    [byDay, dayCountForChart],
+  );
+  const selectedPlatformMeta = useMemo(
+    () =>
+      trendPlatform === 'all'
+        ? null
+        : PLATFORM_SERIES.find((p) => p.id === trendPlatform) ?? null,
+    [trendPlatform],
+  );
   const maxDayCount = useMemo(
     () => byDay.reduce((max, d) => Math.max(max, d.count), 0),
-    [byDay],
-  );
-  const peakDay = useMemo(
-    () => byDay.reduce<{ day: string; count: number } | null>((best, d) => {
-      if (!best || d.count > best.count) return d;
-      return best;
-    }, null),
     [byDay],
   );
   const avgPerDay = useMemo(
@@ -256,7 +322,7 @@ export function DownloadStatsView({
   const padB = 26;
   const plotW = chartW - padL - padR;
   const plotH = chartH - padT - padB;
-  const yCeiling = Math.max(4, Math.ceil(maxDayCount * 1.15));
+  const yCeiling = Math.max(4, Math.ceil(chartMaxDayCount * 1.15));
 
   const xTickStep = useMemo(() => {
     const n = byDay.length;
@@ -304,11 +370,11 @@ export function DownloadStatsView({
             </div>
 
             <span
-              title="按北京时间 (UTC+8) 完整自然日统计；GET 200 及 CDN 302 跳转各记 1 次；HEAD 预检与 206 断点续传不重复计数，同 IP+文件 3 秒去重。"
+              title="按北京时间 (UTC+8) 完整自然日统计；ECS 直连仅在安装包流完整传输结束后计数，CDN 302 与同 IP+文件 10 分钟内失败重试合并去重；HEAD 预检与 206 续传不重复计数。"
               className="inline-flex items-center gap-1 text-[11px] text-[var(--xq-text-muted)] cursor-help select-none"
             >
               <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">UTC+8 · 3 秒去重</span>
+              <span className="hidden md:inline">UTC+8 · 10 分钟去重</span>
             </span>
           </div>
 
@@ -430,23 +496,105 @@ export function DownloadStatsView({
         aria-label="每日下载趋势图"
         className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--xq-border)] px-4 py-3">
-          <div className="flex items-center gap-2">
-            <h2 className="text-[13px] font-semibold">每日下载趋势</h2>
-            <span className="text-[11px] text-[var(--xq-text-muted)]">北京时间（UTC+8）</span>
+        <div className="flex flex-col gap-2 border-b border-[var(--xq-border)] px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[13px] font-semibold">每日下载趋势</h2>
+              <span className="text-[11px] text-[var(--xq-text-muted)]">北京时间（UTC+8）</span>
+            </div>
+            <div className="font-mono-num text-[12px] text-[var(--xq-text-secondary)]">
+              {hoveredPoint ? (
+                selectedPlatformMeta ? (
+                  <span>
+                    {hoveredPoint.day}（{selectedPlatformMeta.label}）：
+                    <strong className="text-[var(--xq-accent)]">
+                      {dayCountForChart(hoveredPoint).toLocaleString()}
+                    </strong>{' '}
+                    次
+                  </span>
+                ) : (
+                  <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                    <span>
+                      {hoveredPoint.day}：共{' '}
+                      <strong className="text-[var(--xq-accent)]">
+                        {hoveredPoint.count.toLocaleString()}
+                      </strong>{' '}
+                      次
+                    </span>
+                    {hoveredPoint.byPlatform &&
+                      (() => {
+                        const buckets = bucketPlatformCounts(hoveredPoint.byPlatform);
+                        const active = PLATFORM_SERIES.filter((p) => buckets[p.id] > 0);
+                        if (active.length === 0) return null;
+                        return (
+                          <span className="inline-flex flex-wrap items-center gap-x-2 text-[11px] text-[var(--xq-text-muted)]">
+                            {active.map((p) => (
+                              <span key={p.id} className="inline-flex items-center gap-1">
+                                <span
+                                  className={`inline-block h-2 w-2 rounded-full ${p.dotClass}`}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {p.shortLabel} {buckets[p.id].toLocaleString()}
+                                </span>
+                              </span>
+                            ))}
+                          </span>
+                        );
+                      })()}
+                  </span>
+                )
+              ) : chartPeakDay && chartPeakDay.count > 0 ? (
+                <span className="text-[var(--xq-text-muted)]">
+                  峰值 {chartPeakDay.day}
+                  {selectedPlatformMeta ? ` · ${selectedPlatformMeta.shortLabel}` : ''}（
+                  {chartPeakDay.count.toLocaleString()} 次）
+                </span>
+              ) : (
+                <span className="text-[var(--xq-text-muted)]">暂无峰值</span>
+              )}
+            </div>
           </div>
-          <div className="font-mono-num text-[12px] text-[var(--xq-text-secondary)]">
-            {hoveredPoint ? (
-              <span>
-                {hoveredPoint.day}：<strong className="text-[var(--xq-accent)]">{hoveredPoint.count.toLocaleString()}</strong> 次
-              </span>
-            ) : peakDay && peakDay.count > 0 ? (
-              <span className="text-[var(--xq-text-muted)]">
-                峰值 {peakDay.day}（{peakDay.count.toLocaleString()} 次）
-              </span>
-            ) : (
-              <span className="text-[var(--xq-text-muted)]">暂无峰值</span>
-            )}
+
+          <div
+            role="group"
+            aria-label="按平台筛选趋势图"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              aria-pressed={trendPlatform === 'all'}
+              onClick={() => setTrendPlatform('all')}
+              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                trendPlatform === 'all'
+                  ? 'border-[var(--xq-accent)]/50 bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]'
+                  : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
+              }`}
+            >
+              全部（堆叠）
+            </button>
+            {PLATFORM_SERIES.map((p) => {
+              const active = trendPlatform === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setTrendPlatform((prev) => (prev === p.id ? 'all' : p.id))}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'border-[var(--xq-accent)]/50 bg-[var(--xq-accent-soft)] text-[var(--xq-accent)]'
+                      : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${p.dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{p.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -465,7 +613,7 @@ export function DownloadStatsView({
                 viewBox={`0 0 ${chartW} ${chartH}`}
                 className="w-full min-w-[520px] h-[190px] select-none"
                 role="img"
-                aria-label={`近 ${byDay.length} 天每日下载趋势柱状图`}
+                aria-label={`近 ${byDay.length} 天每日下载趋势${selectedPlatformMeta ? `（${selectedPlatformMeta.label}）` : '（按平台堆叠）'}柱状图`}
                 onMouseLeave={() => setHoveredDayIdx(null)}
               >
                 {/* 水平参考线 */}
@@ -502,11 +650,45 @@ export function DownloadStatsView({
                   const slotW = plotW / byDay.length;
                   const barW = Math.max(2, Math.min(24, slotW * 0.68));
                   const x = padL + idx * slotW + (slotW - barW) / 2;
-                  const h = yCeiling > 0 ? (d.count / yCeiling) * plotH : 0;
-                  const y = padT + plotH - h;
                   const isHovered = hoveredDayIdx === idx;
                   const showTick =
                     idx === 0 || idx === byDay.length - 1 || idx % xTickStep === 0;
+                  const radius = Math.min(3, barW / 2);
+
+                  const hasBreakdown =
+                    trendPlatform === 'all' &&
+                    d.byPlatform &&
+                    Object.keys(d.byPlatform).length > 0;
+                  const buckets = hasBreakdown ? bucketPlatformCounts(d.byPlatform) : null;
+                  const totalVal = dayCountForChart(d);
+
+                  const stackedRects: { id: string; y: number; h: number; fill: string; isTop: boolean }[] = [];
+                  if (buckets && totalVal > 0) {
+                    const activeSeries = PLATFORM_SERIES.filter((p) => buckets[p.id] > 0);
+                    const rawTotalH = yCeiling > 0 ? (totalVal / yCeiling) * plotH : 0;
+                    const displayTotalH = Math.max(2, rawTotalH);
+                    const scale = rawTotalH > 0 ? displayTotalH / rawTotalH : 1;
+                    let cursorY = padT + plotH;
+                    activeSeries.forEach((p, sIdx) => {
+                      const segH = (buckets[p.id] / yCeiling) * plotH * scale;
+                      cursorY -= segH;
+                      stackedRects.push({
+                        id: p.id,
+                        y: cursorY,
+                        h: Math.max(0.5, segH),
+                        fill: p.fill,
+                        isTop: sIdx === activeSeries.length - 1,
+                      });
+                    });
+                  }
+
+                  const singleH = yCeiling > 0 ? (totalVal / yCeiling) * plotH : 0;
+                  const singleY = padT + plotH - singleH;
+                  const singleFill = selectedPlatformMeta
+                    ? selectedPlatformMeta.fill
+                    : isHovered
+                      ? 'var(--xq-accent)'
+                      : 'var(--xq-accent-bg)';
 
                   return (
                     <g
@@ -522,15 +704,30 @@ export function DownloadStatsView({
                         fill={isHovered ? 'var(--xq-bg-elevated)' : 'transparent'}
                         opacity={isHovered ? 0.55 : 0}
                       />
-                      <rect
-                        x={x}
-                        y={d.count > 0 ? Math.min(y, padT + plotH - 2) : padT + plotH}
-                        width={barW}
-                        height={d.count > 0 ? Math.max(2, h) : 0}
-                        rx={Math.min(3, barW / 2)}
-                        fill={isHovered ? 'var(--xq-accent)' : 'var(--xq-accent-bg)'}
-                        opacity={isHovered ? 1 : 0.85}
-                      />
+                      {stackedRects.length > 0 ? (
+                        stackedRects.map((seg) => (
+                          <rect
+                            key={seg.id}
+                            x={x}
+                            y={seg.y}
+                            width={barW}
+                            height={seg.h}
+                            rx={seg.isTop ? radius : 0}
+                            fill={seg.fill}
+                            opacity={isHovered ? 1 : 0.88}
+                          />
+                        ))
+                      ) : (
+                        <rect
+                          x={x}
+                          y={totalVal > 0 ? Math.min(singleY, padT + plotH - 2) : padT + plotH}
+                          width={barW}
+                          height={totalVal > 0 ? Math.max(2, singleH) : 0}
+                          rx={radius}
+                          fill={singleFill}
+                          opacity={isHovered ? 1 : 0.85}
+                        />
+                      )}
                       {showTick && (
                         <text
                           x={padL + idx * slotW + slotW / 2}

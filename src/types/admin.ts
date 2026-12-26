@@ -14,6 +14,7 @@ export interface DownloadFileStat {
 export interface DownloadDayStat {
   day: string;
   count: number;
+  byPlatform?: Record<string, number>;
 }
 
 export interface DownloadPlatformStat {
