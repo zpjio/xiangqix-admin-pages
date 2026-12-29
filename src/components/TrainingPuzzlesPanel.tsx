@@ -33,6 +33,7 @@ import {
   type UpsertTrainingPuzzleInput,
 } from '../types/admin';
 import { ConfirmDialog } from './ConfirmDialog';
+import { BatchTranslateModal } from './BatchTranslateModal';
 import {
   LocaleTabsEditor,
   LOCALE_LABELS,
@@ -262,7 +263,8 @@ export function TrainingPuzzlesPanel({
   const [jsonText, setJsonText] = useState('');
   const [previewing, setPreviewing] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [translatingAll, setTranslatingAll] = useState(false);
+  const [translateModalOpen, setTranslateModalOpen] = useState(false);
+  const [translateInitialScope, setTranslateInitialScope] = useState<'selected' | '20' | undefined>(undefined);
   const [previewResult, setPreviewResult] = useState<BatchPreviewTrainingPuzzlesResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -455,34 +457,21 @@ export function TrainingPuzzlesPanel({
     }
   };
 
-  const handleBatchTranslateAll = async () => {
-    if (translatingAll) return;
-    setTranslatingAll(true);
-    try {
-      const res = await api.triggerI18nTranslate({
-        entityType: 'training_puzzle',
-        targetLocales: TARGET_LOCALES,
-        force: false,
-        limit: 10,
+  const pendingTranslationItems = useMemo(() => {
+    let count = 0;
+    for (const it of items) {
+      const needs = TARGET_LOCALES.some((loc) => {
+        const tr = it.translations?.[loc];
+        return !tr?.title?.trim() || Boolean(tr?.isStale);
       });
-      if (res.attempted === 0) {
-        onNotify('所有训练题的三语译文均已补齐且为最新', 'info');
-      } else if (res.failed > 0) {
-        const firstErr = res.results.find((r) => r.error)?.error;
-        onNotify(
-          `AI 翻译完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条${firstErr ? `（${firstErr}）` : ''}`,
-          'warning',
-        );
-      } else {
-        onNotify(`AI 批量翻译完成：已新增/更新 ${res.succeeded} 条译文`, 'success');
-      }
-      await onReload();
-      onDataMutated();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'AI 批量翻译失败', 'error');
-    } finally {
-      setTranslatingAll(false);
+      if (needs) count += 1;
     }
+    return count;
+  }, [items]);
+
+  const openBatchTranslateModal = (initialScope?: 'selected' | '20') => {
+    setTranslateInitialScope(initialScope);
+    setTranslateModalOpen(true);
   };
 
   const handleBatchUpdate = async (patch: { accessTier?: 'free' | 'pro'; isActive?: boolean }, label: string) => {
@@ -683,12 +672,14 @@ export function TrainingPuzzlesPanel({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              disabled={translatingAll || items.length === 0}
-              onClick={() => void handleBatchTranslateAll()}
+              disabled={items.length === 0}
+              onClick={() => openBatchTranslateModal(selectedKeys.size > 0 ? 'selected' : '20')}
               className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-2 text-[12px] font-medium text-violet-300 hover:bg-violet-500/25 disabled:opacity-40 whitespace-nowrap cursor-pointer"
             >
-              <Languages className={`h-3.5 w-3.5 ${translatingAll ? 'animate-pulse' : ''}`} />
-              <span>{translatingAll ? 'AI 翻译中…' : 'AI 补全三语'}</span>
+              <Languages className="h-3.5 w-3.5" />
+              <span>
+                AI 补全三语{pendingTranslationItems > 0 ? ` (${pendingTranslationItems})` : ''}
+              </span>
             </button>
             <button
               type="button"
@@ -816,6 +807,14 @@ export function TrainingPuzzlesPanel({
               已勾选 {selectedKeys.size} 道题目
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={batchBusy}
+                onClick={() => openBatchTranslateModal('selected')}
+                className="rounded-md border border-violet-500/40 bg-[var(--xq-bg-surface)] px-2.5 py-1 font-medium text-violet-300 hover:bg-violet-500/15 cursor-pointer disabled:opacity-50"
+              >
+                AI 翻译已勾选
+              </button>
               <button
                 type="button"
                 disabled={batchBusy}
@@ -1463,6 +1462,23 @@ export function TrainingPuzzlesPanel({
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleConfirmHardDelete}
+      />
+
+      <BatchTranslateModal
+        open={translateModalOpen}
+        entityType="training_puzzle"
+        entityLabel="专项训练题库"
+        api={api}
+        selectedEntityIds={Array.from(selectedKeys)}
+        allEntityIds={items.map((it) => it.itemKey)}
+        pendingEstimate={pendingTranslationItems}
+        initialScope={translateInitialScope}
+        onClose={() => setTranslateModalOpen(false)}
+        onProgressReload={async () => {
+          await onReload();
+          onDataMutated();
+        }}
+        onNotify={onNotify}
       />
     </div>
   );

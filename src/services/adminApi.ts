@@ -149,7 +149,10 @@ export interface AdminApiClient {
   updatePuzzlePoolItem(id: string, payload: UpdatePuzzlePoolPayload): Promise<void>;
   deletePuzzlePoolItem(id: string): Promise<void>;
   getI18nCoverage(): Promise<I18nCoverageResponse>;
-  triggerI18nTranslate(req: TriggerTranslateRequest): Promise<TriggerTranslateResponse>;
+  triggerI18nTranslate(
+    req: TriggerTranslateRequest,
+    signal?: AbortSignal,
+  ): Promise<TriggerTranslateResponse>;
   getI18nJobs(limit?: number, entityType?: string): Promise<{ jobs: TranslationJobDto[] }>;
   updateI18nStatus(
     entityType: I18nEntityType | string,
@@ -606,10 +609,11 @@ export class LiveAdminApiClient implements AdminApiClient {
     return this.request<I18nCoverageResponse>('/v1/admin/i18n/coverage');
   }
 
-  triggerI18nTranslate(req: TriggerTranslateRequest) {
+  triggerI18nTranslate(req: TriggerTranslateRequest, signal?: AbortSignal) {
     return this.request<TriggerTranslateResponse>('/v1/admin/i18n/translate', {
       method: 'POST',
       body: JSON.stringify(req),
+      signal,
     });
   }
 

@@ -107,6 +107,7 @@ export interface I18nCoverageResponse {
 export interface TriggerTranslateRequest {
   entityType: I18nEntityType | string;
   entityId?: string;
+  entityIds?: string[];
   targetLocales?: LocaleCode[];
   force?: boolean;
   limit?: number;

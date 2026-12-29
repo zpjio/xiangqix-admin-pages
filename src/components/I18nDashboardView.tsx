@@ -16,6 +16,7 @@ import {
   type ToastItem,
   type TranslationJobDto,
 } from '../types/admin';
+import { BatchTranslateModal } from './BatchTranslateModal';
 import { LOCALE_LABELS } from './LocaleTabsEditor';
 
 interface I18nDashboardViewProps {
@@ -43,7 +44,11 @@ export function I18nDashboardView({
   const [jobEntityFilter, setJobEntityFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [modalTarget, setModalTarget] = useState<{
+    entityType: string;
+    locales: LocaleCode[];
+    pendingEstimate?: number;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -96,37 +101,18 @@ export function I18nDashboardView({
     };
   }, [entities]);
 
-  const handleBatchTranslate = async (
-    entityType: string,
-    targetLocales: LocaleCode[],
-    key: string,
-  ) => {
-    if (busyKey) return;
-    setBusyKey(key);
-    try {
-      const res = await api.triggerI18nTranslate({
-        entityType,
-        targetLocales,
-        force: false,
-        limit: targetLocales.length > 1 ? 10 : 20,
-      });
-      if (res.attempted === 0) {
-        onNotify('该范围内所有语种均已是最新译文，无需重复翻译', 'info');
-      } else if (res.failed > 0) {
-        const firstErr = res.results.find((r) => r.error)?.error;
-        onNotify(
-          `批量翻译完成：尝试 ${res.attempted} 条，成功 ${res.succeeded} 条，失败 ${res.failed} 条${firstErr ? `（${firstErr}）` : ''}`,
-          'warning',
-        );
-      } else {
-        onNotify(`批量 AI 翻译成功：完成 ${res.succeeded} 条译文入库`, 'success');
-      }
-      await loadData();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'AI 批量翻译失败', 'error');
-    } finally {
-      setBusyKey(null);
-    }
+  const openBatchTranslate = (row: EntityCoverageRow, targetLocales: LocaleCode[]) => {
+    const pendingMax = Math.max(
+      0,
+      ...row.locales
+        .filter((c) => targetLocales.includes(c.locale))
+        .map((c) => c.missing + c.stale),
+    );
+    setModalTarget({
+      entityType: row.entityType,
+      locales: targetLocales,
+      pendingEstimate: pendingMax,
+    });
   };
 
   return (
@@ -231,7 +217,6 @@ export function I18nDashboardView({
                 </tr>
               ) : (
                 entities.map((row) => {
-                  const rowKey = `all:${row.entityType}`;
                   const hasNeed = row.locales.some(
                     (c) => c.locale !== 'zh-CN' && (c.missing > 0 || c.stale > 0),
                   );
@@ -250,7 +235,6 @@ export function I18nDashboardView({
                         const machine = cell?.machine ?? 0;
                         const stale = cell?.stale ?? 0;
                         const missing = cell?.missing ?? 0;
-                        const cellKey = `${row.entityType}:${loc}`;
                         return (
                           <td key={loc} className="px-3 py-3.5">
                             <div className="space-y-1">
@@ -267,13 +251,10 @@ export function I18nDashboardView({
                                 {loc !== 'zh-CN' && (missing > 0 || stale > 0) && (
                                   <button
                                     type="button"
-                                    disabled={busyKey !== null}
-                                    onClick={() =>
-                                      void handleBatchTranslate(row.entityType, [loc], cellKey)
-                                    }
-                                    className="rounded border border-violet-500/35 bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300 hover:bg-violet-500/25 disabled:opacity-50 cursor-pointer"
+                                    onClick={() => openBatchTranslate(row, [loc])}
+                                    className="rounded border border-violet-500/35 bg-violet-500/15 px-1.5 py-0.5 text-[10px] text-violet-300 hover:bg-violet-500/25 cursor-pointer"
                                   >
-                                    {busyKey === cellKey ? '翻译中…' : 'AI 补全'}
+                                    AI 补全
                                   </button>
                                 )}
                               </div>
@@ -298,14 +279,12 @@ export function I18nDashboardView({
                       <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          disabled={busyKey !== null || !hasNeed}
-                          onClick={() =>
-                            void handleBatchTranslate(row.entityType, TARGET_LOCALES, rowKey)
-                          }
+                          disabled={!hasNeed}
+                          onClick={() => openBatchTranslate(row, TARGET_LOCALES)}
                           className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1.5 text-[11px] font-medium text-violet-300 hover:bg-violet-500/25 disabled:opacity-40 cursor-pointer"
                         >
                           <Sparkles className="h-3 w-3" />
-                          <span>{busyKey === rowKey ? '执行中…' : '补全三语'}</span>
+                          <span>补全三语</span>
                         </button>
                       </td>
                     </tr>
@@ -401,6 +380,21 @@ export function I18nDashboardView({
           )}
         </div>
       </section>
+
+      <BatchTranslateModal
+        open={Boolean(modalTarget)}
+        entityType={modalTarget?.entityType ?? ''}
+        entityLabel={
+          modalTarget ? ENTITY_LABELS[modalTarget.entityType] || modalTarget.entityType : ''
+        }
+        api={api}
+        defaultLocales={modalTarget?.locales}
+        pendingEstimate={modalTarget?.pendingEstimate}
+        initialScope="20"
+        onClose={() => setModalTarget(null)}
+        onProgressReload={loadData}
+        onNotify={onNotify}
+      />
     </div>
   );
 }
