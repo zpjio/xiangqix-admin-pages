@@ -844,12 +844,24 @@ export interface BatchSummary {
 
 export type TrainingPuzzleKind = 'tactic' | 'endgame' | 'blindfold' | 'anti_trap' | 'daily';
 
+export type DifficultyCode = 'basic' | 'intermediate' | 'hard' | 'master';
+
+export interface TrainingPuzzleTranslationDto {
+  locale?: LocaleCode | string;
+  title: string;
+  meta?: Record<string, unknown>;
+  status?: TranslationStatus | string | null;
+  sourceHash?: string;
+  isStale?: boolean | null;
+}
+
 export interface TrainingPuzzleItem {
   itemKey: string;
   kind: TrainingPuzzleKind;
   title: string;
   category: string;
   categoryLabel: string;
+  difficulty?: DifficultyCode | string;
   fen: string;
   solutionIccs: string[];
   meta: Record<string, unknown>;
@@ -859,17 +871,20 @@ export interface TrainingPuzzleItem {
   sortOrder: number;
   isActive: boolean;
   version: number;
+  translations?: Record<string, TrainingPuzzleTranslationDto>;
 }
 
 export interface UpsertTrainingPuzzleInput {
   itemKey: string;
   kind: TrainingPuzzleKind;
-  title: string;
+  title?: string;
   category?: string;
   categoryLabel?: string;
+  difficulty?: DifficultyCode | string;
   fen: string;
   solutionIccs: string[];
   meta?: Record<string, unknown>;
+  translations?: Record<string, TrainingPuzzleTranslationDto>;
   accessTier?: 'free' | 'pro';
   packTag?: string;
   minClientVersion?: string | null;

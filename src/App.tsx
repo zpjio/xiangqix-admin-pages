@@ -42,6 +42,7 @@ const VALID_ADMIN_TABS: ReadonlySet<AdminTab> = new Set<AdminTab>([
   'codes',
   'sync',
   'content',
+  'i18n',
   'downloads',
   'audit',
 ]);

@@ -141,6 +141,11 @@ const TASK_META: Record<
     subtitle: '对整盘对局的关键转折点、优劣手进行复盘总结（已接入云端复盘总结，保存即热生效）',
     wired: true,
   },
+  content_translate: {
+    kind: 'chat',
+    subtitle: '用于谱包、训练题库、每日一局、站内信的 4 语种 AI 批量翻译（未单独配置时自动回退至已配置的教练/复盘文本模型）',
+    wired: true,
+  },
 };
 
 const INPUT_CLS =

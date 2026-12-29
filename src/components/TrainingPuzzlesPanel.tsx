@@ -8,6 +8,7 @@ import {
   Eye,
   FileJson,
   FileUp,
+  Languages,
   Pause,
   Pencil,
   Play,
@@ -19,14 +20,27 @@ import {
   X,
 } from 'lucide-react';
 import type { AdminApiClient } from '../services/adminApi';
-import type {
-  BatchPreviewTrainingPuzzlesResponse,
-  ToastItem,
-  TrainingPuzzleItem,
-  TrainingPuzzleKind,
-  UpsertTrainingPuzzleInput,
+import {
+  ALL_LOCALES,
+  TARGET_LOCALES,
+  type BatchPreviewTrainingPuzzlesResponse,
+  type DifficultyCode,
+  type LocaleCode,
+  type ToastItem,
+  type TrainingPuzzleItem,
+  type TrainingPuzzleKind,
+  type TrainingPuzzleTranslationDto,
+  type UpsertTrainingPuzzleInput,
 } from '../types/admin';
 import { ConfirmDialog } from './ConfirmDialog';
+import {
+  LocaleTabsEditor,
+  LOCALE_LABELS,
+  getTranslationBadge,
+  type LocaleFieldSpec,
+  type LocaleMetaStatus,
+  type LocaleRecordValue,
+} from './LocaleTabsEditor';
 import { ResponsiveDrawer } from './ResponsiveDrawer';
 import { XiangqiMiniBoard } from './XiangqiMiniBoard';
 
@@ -85,22 +99,41 @@ function parseTrainingPuzzleJson(raw: string): UpsertTrainingPuzzleInput[] | nul
   return null;
 }
 
-function itemToUpsertInput(item: TrainingPuzzleItem): UpsertTrainingPuzzleInput {
-  return {
-    itemKey: item.itemKey,
-    kind: item.kind,
-    title: item.title,
-    category: item.category,
-    categoryLabel: item.categoryLabel,
-    fen: item.fen,
-    solutionIccs: item.solutionIccs,
-    meta: item.meta,
-    accessTier: item.accessTier,
-    packTag: item.packTag,
-    minClientVersion: item.minClientVersion ?? null,
-    sortOrder: item.sortOrder,
-    isActive: item.isActive,
-  };
+const TRAINING_LOCALE_FIELDS: LocaleFieldSpec[] = [
+  { key: 'title', label: '题目标题', placeholder: '输入对应语种题目标题', requiredInSource: true },
+  { key: 'categoryLabel', label: '分类展示名 (categoryLabel)', placeholder: '如：车杀体系 / Chariot Mates' },
+  { key: 'drillHint', label: '练习提示 / 要诀 (drillHint)', placeholder: '选填，输入提示或要诀', multiline: true, rows: 2 },
+];
+
+const LOCALIZED_META_KEYS = new Set([
+  'categoryLabel',
+  'drillHint',
+  'mnemonic',
+  'keyRoles',
+  'demoNotes',
+  'keyPrinciple',
+  'goalLabel',
+  'openingFamily',
+  'trapName',
+  'tag',
+  'badMoveLabel',
+  'badReason',
+  'bestMoveLabel',
+  'bestReason',
+  'principle',
+  'trapSummary',
+  'description',
+  'promptText',
+]);
+
+function getPuzzleDisplayTitle(item: TrainingPuzzleItem): string {
+  return item.title || item.translations?.['zh-CN']?.title || item.itemKey;
+}
+
+function getPuzzleCategoryLabel(item: TrainingPuzzleItem): string {
+  if (item.categoryLabel) return item.categoryLabel;
+  const zhMeta = item.translations?.['zh-CN']?.meta;
+  return typeof zhMeta?.categoryLabel === 'string' ? zhMeta.categoryLabel : '';
 }
 
 function extractHint(meta: Record<string, unknown> | undefined): string {
@@ -109,6 +142,100 @@ function extractHint(meta: Record<string, unknown> | undefined): string {
     if (typeof meta[k] === 'string' && meta[k]) return meta[k] as string;
   }
   return '';
+}
+
+function normalizeDifficulty(raw?: string): DifficultyCode {
+  switch ((raw || '').trim().toLowerCase()) {
+    case 'basic':
+    case 'beginner':
+    case 'easy':
+    case '初阶':
+      return 'basic';
+    case 'hard':
+    case '高阶':
+      return 'hard';
+    case 'master':
+    case '大师':
+      return 'master';
+    default:
+      return 'intermediate';
+  }
+}
+
+function buildLocaleValuesFromItem(item: TrainingPuzzleItem): Record<LocaleCode, LocaleRecordValue> {
+  const out = {} as Record<LocaleCode, LocaleRecordValue>;
+  for (const loc of ALL_LOCALES) {
+    const tr = item.translations?.[loc];
+    const meta = (tr?.meta && typeof tr.meta === 'object' ? tr.meta : undefined) ?? (loc === 'zh-CN' ? item.meta : undefined);
+    const title = tr?.title || (loc === 'zh-CN' ? getPuzzleDisplayTitle(item) : '');
+    const categoryLabel =
+      typeof meta?.categoryLabel === 'string'
+        ? meta.categoryLabel
+        : loc === 'zh-CN'
+          ? getPuzzleCategoryLabel(item)
+          : '';
+    const drillHint = typeof meta?.drillHint === 'string' ? meta.drillHint : loc === 'zh-CN' ? extractHint(item.meta) : '';
+    out[loc] = { title, categoryLabel, drillHint };
+  }
+  return out;
+}
+
+function buildLocaleStatusesFromItem(item: TrainingPuzzleItem): Partial<Record<LocaleCode, LocaleMetaStatus>> {
+  const out: Partial<Record<LocaleCode, LocaleMetaStatus>> = {};
+  for (const loc of ALL_LOCALES) {
+    const tr = item.translations?.[loc];
+    if (tr) {
+      out[loc] = { status: tr.status, isStale: tr.isStale };
+    }
+  }
+  return out;
+}
+
+function itemToUpsertInput(item: TrainingPuzzleItem): UpsertTrainingPuzzleInput {
+  const zhTitle = getPuzzleDisplayTitle(item);
+  const zhCatLabel = getPuzzleCategoryLabel(item);
+  const translations: Record<string, TrainingPuzzleTranslationDto> = {};
+  if (item.translations) {
+    for (const [loc, tr] of Object.entries(item.translations)) {
+      translations[loc] = {
+        title: tr.title,
+        meta: tr.meta ? { ...tr.meta } : {},
+      };
+    }
+  }
+  if (!translations['zh-CN']) {
+    const zhMeta: Record<string, unknown> = {};
+    if (item.meta) {
+      for (const [k, v] of Object.entries(item.meta)) {
+        if (LOCALIZED_META_KEYS.has(k)) zhMeta[k] = v;
+      }
+    }
+    if (zhCatLabel && !zhMeta.categoryLabel) zhMeta.categoryLabel = zhCatLabel;
+    translations['zh-CN'] = { title: zhTitle, meta: zhMeta };
+  }
+  const baseMeta: Record<string, unknown> = {};
+  if (item.meta) {
+    for (const [k, v] of Object.entries(item.meta)) {
+      if (!LOCALIZED_META_KEYS.has(k)) baseMeta[k] = v;
+    }
+  }
+  return {
+    itemKey: item.itemKey,
+    kind: item.kind,
+    title: zhTitle,
+    category: item.category,
+    categoryLabel: zhCatLabel,
+    difficulty: normalizeDifficulty(item.difficulty),
+    fen: item.fen,
+    solutionIccs: item.solutionIccs,
+    meta: baseMeta,
+    translations,
+    accessTier: item.accessTier,
+    packTag: item.packTag,
+    minClientVersion: item.minClientVersion ?? null,
+    sortOrder: item.sortOrder,
+    isActive: item.isActive,
+  };
 }
 
 export function TrainingPuzzlesPanel({
@@ -135,22 +262,27 @@ export function TrainingPuzzlesPanel({
   const [jsonText, setJsonText] = useState('');
   const [previewing, setPreviewing] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [translatingAll, setTranslatingAll] = useState(false);
   const [previewResult, setPreviewResult] = useState<BatchPreviewTrainingPuzzlesResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Single-item edit drawer
   const [editItem, setEditItem] = useState<TrainingPuzzleItem | null>(null);
-  const [editTitle, setEditTitle] = useState('');
+  const [editLocaleValues, setEditLocaleValues] = useState<Record<LocaleCode, LocaleRecordValue>>({
+    'zh-CN': { title: '', categoryLabel: '', drillHint: '' },
+    'zh-TW': { title: '', categoryLabel: '', drillHint: '' },
+    en: { title: '', categoryLabel: '', drillHint: '' },
+    vi: { title: '', categoryLabel: '', drillHint: '' },
+  });
   const [editKind, setEditKind] = useState<TrainingPuzzleKind>('tactic');
+  const [editDifficulty, setEditDifficulty] = useState<DifficultyCode>('intermediate');
   const [editCategory, setEditCategory] = useState('');
-  const [editCategoryLabel, setEditCategoryLabel] = useState('');
   const [editPackTag, setEditPackTag] = useState('');
   const [editTier, setEditTier] = useState<'free' | 'pro'>('free');
   const [editSortOrder, setEditSortOrder] = useState('0');
   const [editActive, setEditActive] = useState(true);
   const [editFen, setEditFen] = useState('');
   const [editMovesText, setEditMovesText] = useState('');
-  const [editHint, setEditHint] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -189,9 +321,9 @@ export function TrainingPuzzlesPanel({
       if (activeFilter === 'inactive' && it.isActive) return false;
       if (!q) return true;
       return (
-        it.title.toLowerCase().includes(q) ||
+        getPuzzleDisplayTitle(it).toLowerCase().includes(q) ||
         it.itemKey.toLowerCase().includes(q) ||
-        it.categoryLabel.toLowerCase().includes(q) ||
+        getPuzzleCategoryLabel(it).toLowerCase().includes(q) ||
         it.packTag.toLowerCase().includes(q)
       );
     });
@@ -228,19 +360,28 @@ export function TrainingPuzzlesPanel({
     });
   };
 
+  // Keep open edit drawer synced after remote AI translation reloads the list
+  useEffect(() => {
+    if (!editItem) return;
+    const latest = items.find((i) => i.itemKey === editItem.itemKey);
+    if (latest && latest.version !== editItem.version) {
+      setEditItem(latest);
+      setEditLocaleValues(buildLocaleValuesFromItem(latest));
+    }
+  }, [items, editItem]);
+
   const openEditor = (item: TrainingPuzzleItem) => {
     setEditItem(item);
-    setEditTitle(item.title);
+    setEditLocaleValues(buildLocaleValuesFromItem(item));
     setEditKind(item.kind);
+    setEditDifficulty(normalizeDifficulty(item.difficulty));
     setEditCategory(item.category);
-    setEditCategoryLabel(item.categoryLabel);
     setEditPackTag(item.packTag);
     setEditTier(item.accessTier);
     setEditSortOrder(String(item.sortOrder));
     setEditActive(item.isActive);
     setEditFen(item.fen);
     setEditMovesText(item.solutionIccs.join(' '));
-    setEditHint(extractHint(item.meta));
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -250,34 +391,60 @@ export function TrainingPuzzlesPanel({
       .split(/[\s,，]+/)
       .map((m) => m.trim().toLowerCase())
       .filter(Boolean);
-    if (!editTitle.trim() || !editFen.trim() || moves.length === 0) {
-      onNotify('标题、FEN 局面与正解着法均不能为空', 'warning');
+    const zhTitle = (editLocaleValues['zh-CN']?.title || '').trim();
+    if (!zhTitle || !editFen.trim() || moves.length === 0) {
+      onNotify('简体中文标题、FEN 局面与正解着法均不能为空', 'warning');
       return;
     }
     setSavingEdit(true);
     try {
-      const nextMeta: Record<string, unknown> = { ...(editItem.meta || {}) };
-      if (editHint.trim()) {
-        nextMeta.drillHint = editHint.trim();
-      } else {
-        delete nextMeta.drillHint;
+      const baseMeta: Record<string, unknown> = {};
+      if (editItem.meta) {
+        for (const [k, v] of Object.entries(editItem.meta)) {
+          if (!LOCALIZED_META_KEYS.has(k)) baseMeta[k] = v;
+        }
+      }
+      const translations: Record<string, TrainingPuzzleTranslationDto> = {};
+      for (const loc of ALL_LOCALES) {
+        const vals = editLocaleValues[loc] || {};
+        const title = (vals.title || '').trim();
+        if (!title) continue;
+        const prevTr = editItem.translations?.[loc];
+        const nextTrMeta: Record<string, unknown> = { ...(prevTr?.meta || {}) };
+        if (loc === 'zh-CN' && editItem.meta) {
+          for (const [k, v] of Object.entries(editItem.meta)) {
+            if (LOCALIZED_META_KEYS.has(k) && !(k in nextTrMeta)) nextTrMeta[k] = v;
+          }
+        }
+        const catLabel = (vals.categoryLabel || '').trim();
+        const hint = (vals.drillHint || '').trim();
+        if (catLabel) nextTrMeta.categoryLabel = catLabel;
+        else delete nextTrMeta.categoryLabel;
+        if (hint) nextTrMeta.drillHint = hint;
+        else delete nextTrMeta.drillHint;
+        translations[loc] = {
+          title,
+          meta: nextTrMeta,
+        };
       }
       await api.upsertTrainingPuzzle({
         itemKey: editItem.itemKey,
         kind: editKind,
-        title: editTitle.trim(),
+        title: zhTitle,
         category: editCategory.trim() || editItem.category,
-        categoryLabel: editCategoryLabel.trim(),
+        categoryLabel: (editLocaleValues['zh-CN']?.categoryLabel || '').trim(),
+        difficulty: editDifficulty,
         fen: editFen.trim(),
         solutionIccs: moves,
-        meta: nextMeta,
+        meta: baseMeta,
+        translations,
         accessTier: editTier,
         packTag: editPackTag.trim(),
         minClientVersion: editItem.minClientVersion ?? null,
         sortOrder: Number.parseInt(editSortOrder, 10) || 0,
         isActive: editActive,
       });
-      onNotify(`已保存题目「${editTitle.trim()}」`, 'success');
+      onNotify(`已保存题目「${zhTitle}」`, 'success');
       setEditItem(null);
       await onReload();
       onDataMutated();
@@ -285,6 +452,36 @@ export function TrainingPuzzlesPanel({
       onNotify(err instanceof Error ? err.message : '保存题目失败', 'error');
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const handleBatchTranslateAll = async () => {
+    if (translatingAll) return;
+    setTranslatingAll(true);
+    try {
+      const res = await api.triggerI18nTranslate({
+        entityType: 'training_puzzle',
+        targetLocales: TARGET_LOCALES,
+        force: false,
+        limit: 10,
+      });
+      if (res.attempted === 0) {
+        onNotify('所有训练题的三语译文均已补齐且为最新', 'info');
+      } else if (res.failed > 0) {
+        const firstErr = res.results.find((r) => r.error)?.error;
+        onNotify(
+          `AI 翻译完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条${firstErr ? `（${firstErr}）` : ''}`,
+          'warning',
+        );
+      } else {
+        onNotify(`AI 批量翻译完成：已新增/更新 ${res.succeeded} 条译文`, 'success');
+      }
+      await onReload();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'AI 批量翻译失败', 'error');
+    } finally {
+      setTranslatingAll(false);
     }
   };
 
@@ -484,6 +681,15 @@ export function TrainingPuzzlesPanel({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={translatingAll || items.length === 0}
+              onClick={() => void handleBatchTranslateAll()}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-2 text-[12px] font-medium text-violet-300 hover:bg-violet-500/25 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+            >
+              <Languages className={`h-3.5 w-3.5 ${translatingAll ? 'animate-pulse' : ''}`} />
+              <span>{translatingAll ? 'AI 翻译中…' : 'AI 补全三语'}</span>
+            </button>
             <button
               type="button"
               onClick={handleExportJson}
@@ -824,8 +1030,26 @@ export function TrainingPuzzlesPanel({
                           />
                         </td>
                         <td className="px-3 py-3">
-                          <div className="font-medium text-[var(--xq-text-primary)]">{item.title}</div>
-                          <div className="font-mono text-[11px] text-[var(--xq-text-muted)]">{item.itemKey}</div>
+                          <div className="font-medium text-[var(--xq-text-primary)]">{getPuzzleDisplayTitle(item)}</div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] text-[var(--xq-text-muted)]">{item.itemKey}</span>
+                            {TARGET_LOCALES.map((loc) => {
+                              const tr = item.translations?.[loc];
+                              const badge = getTranslationBadge(loc, Boolean(tr?.title?.trim()), {
+                                status: tr?.status,
+                                isStale: tr?.isStale,
+                              });
+                              return (
+                                <span
+                                  key={loc}
+                                  title={`${LOCALE_LABELS[loc].full}: ${badge.label}`}
+                                  className={`inline-flex items-center rounded border px-1 py-0 text-[10px] leading-4 ${badge.className}`}
+                                >
+                                  {LOCALE_LABELS[loc].short}
+                                </span>
+                              );
+                            })}
+                          </div>
                         </td>
                         <td className="px-3 py-3 whitespace-nowrap">
                           <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-medium ${km.badgeClass}`}>
@@ -950,11 +1174,26 @@ export function TrainingPuzzlesPanel({
                       <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${km.badgeClass}`}>
                         {km.label}
                       </span>
-                      {item.categoryLabel && (
+                      {getPuzzleCategoryLabel(item) && (
                         <span className="text-[11px] text-[var(--xq-text-secondary)]">
-                          {item.categoryLabel}
+                          {getPuzzleCategoryLabel(item)}
                         </span>
                       )}
+                      {TARGET_LOCALES.map((loc) => {
+                        const tr = item.translations?.[loc];
+                        const badge = getTranslationBadge(loc, Boolean(tr?.title?.trim()), {
+                          status: tr?.status,
+                          isStale: tr?.isStale,
+                        });
+                        return (
+                          <span
+                            key={loc}
+                            className={`rounded border px-1 py-0 text-[10px] leading-4 ${badge.className}`}
+                          >
+                            {LOCALE_LABELS[loc].short}
+                          </span>
+                        );
+                      })}
                       <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
                         · {item.solutionIccs.length} 半步 · #{item.sortOrder}
                       </span>
@@ -1056,18 +1295,23 @@ export function TrainingPuzzlesPanel({
       >
         {editItem && (
           <form onSubmit={handleSaveEdit} className="space-y-4 text-[13px]">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="sm:col-span-2 space-y-1">
-                <span className="text-[12px] text-[var(--xq-text-secondary)]">题目标题</span>
-                <input
-                  type="text"
-                  required
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className={INPUT_CLS}
-                />
-              </label>
+            <LocaleTabsEditor
+              fields={TRAINING_LOCALE_FIELDS}
+              values={editLocaleValues}
+              statuses={buildLocaleStatusesFromItem(editItem)}
+              onChange={setEditLocaleValues}
+              api={api}
+              entityType="training_puzzle"
+              entityId={editItem.itemKey}
+              onNotify={onNotify}
+              onAfterRemoteAction={async () => {
+                await onReload();
+                onDataMutated();
+              }}
+              compact
+            />
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="space-y-1">
                 <span className="text-[12px] text-[var(--xq-text-secondary)]">所属栏目</span>
                 <select
@@ -1096,22 +1340,26 @@ export function TrainingPuzzlesPanel({
               </label>
 
               <label className="space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">难度等级 (difficulty)</span>
+                <select
+                  value={editDifficulty}
+                  onChange={(e) => setEditDifficulty(e.target.value as DifficultyCode)}
+                  className={INPUT_CLS}
+                >
+                  <option value="basic">basic · 初阶</option>
+                  <option value="intermediate">intermediate · 进阶</option>
+                  <option value="hard">hard · 高阶</option>
+                  <option value="master">master · 大师</option>
+                </select>
+              </label>
+
+              <label className="space-y-1">
                 <span className="text-[12px] text-[var(--xq-text-secondary)]">分类代码 (category)</span>
                 <input
                   type="text"
                   value={editCategory}
                   onChange={(e) => setEditCategory(e.target.value)}
                   className={`${INPUT_CLS} font-mono`}
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-[12px] text-[var(--xq-text-secondary)]">分类展示名 (categoryLabel)</span>
-                <input
-                  type="text"
-                  value={editCategoryLabel}
-                  onChange={(e) => setEditCategoryLabel(e.target.value)}
-                  className={INPUT_CLS}
                 />
               </label>
 
@@ -1157,16 +1405,6 @@ export function TrainingPuzzlesPanel({
                 value={editMovesText}
                 onChange={(e) => setEditMovesText(e.target.value)}
                 className={`${INPUT_CLS} font-mono text-[12px]`}
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-[12px] text-[var(--xq-text-secondary)]">练习提示 / 要诀（meta.drillHint）</span>
-              <textarea
-                rows={2}
-                value={editHint}
-                onChange={(e) => setEditHint(e.target.value)}
-                className={INPUT_CLS}
               />
             </label>
 

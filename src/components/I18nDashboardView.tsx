@@ -108,13 +108,14 @@ export function I18nDashboardView({
         entityType,
         targetLocales,
         force: false,
-        limit: 20,
+        limit: targetLocales.length > 1 ? 10 : 20,
       });
       if (res.attempted === 0) {
         onNotify('该范围内所有语种均已是最新译文，无需重复翻译', 'info');
       } else if (res.failed > 0) {
+        const firstErr = res.results.find((r) => r.error)?.error;
         onNotify(
-          `批量翻译完成：尝试 ${res.attempted} 条，成功 ${res.succeeded} 条，失败 ${res.failed} 条`,
+          `批量翻译完成：尝试 ${res.attempted} 条，成功 ${res.succeeded} 条，失败 ${res.failed} 条${firstErr ? `（${firstErr}）` : ''}`,
           'warning',
         );
       } else {
