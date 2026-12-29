@@ -48,6 +48,7 @@ export interface PackTranslationDto {
   tags: string[];
   status?: TranslationStatus | string | null;
   isStale?: boolean | null;
+  updatedAt?: number | null;
 }
 
 export interface GameTranslationDto {
@@ -61,6 +62,7 @@ export interface GameTranslationDto {
   comments: Record<string, string>;
   status?: TranslationStatus | string | null;
   isStale?: boolean | null;
+  updatedAt?: number | null;
 }
 
 export interface PuzzleTranslationDto {
@@ -89,6 +91,7 @@ export interface LocaleCoverageCell {
   locale: LocaleCode;
   translated: number;
   verified: number;
+  reviewed?: number;
   machine: number;
   stale: number;
   missing: number;
@@ -111,6 +114,7 @@ export interface TriggerTranslateRequest {
   targetLocales?: LocaleCode[];
   force?: boolean;
   limit?: number;
+  markStatus?: 'machine' | 'reviewed';
 }
 
 export interface TriggerTranslateResultItem {
@@ -854,6 +858,7 @@ export interface TrainingPuzzleTranslationDto {
   status?: TranslationStatus | string | null;
   sourceHash?: string;
   isStale?: boolean | null;
+  updatedAt?: number | null;
 }
 
 export interface TrainingPuzzleItem {

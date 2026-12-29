@@ -119,11 +119,47 @@ function parsePgnHeaders(pgn: string): Record<string, string> {
 }
 
 /**
- * Extracts move tokens from PGN body.
+ * Strips balanced PGN variation blocks `( ... )` outside `{ ... }` comments so
+ * mainline replay does not accidentally splice variation moves onto the board.
+ */
+export function stripPgnVariations(body: string): string {
+  let out = '';
+  let commentDepth = 0;
+  let varDepth = 0;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (commentDepth > 0) {
+      if (ch === '{') commentDepth += 1;
+      else if (ch === '}') commentDepth -= 1;
+      if (varDepth === 0) out += ch;
+      continue;
+    }
+    if (ch === '{') {
+      commentDepth = 1;
+      if (varDepth === 0) out += ch;
+      continue;
+    }
+    if (ch === '(') {
+      varDepth += 1;
+      continue;
+    }
+    if (ch === ')') {
+      if (varDepth > 0) varDepth -= 1;
+      continue;
+    }
+    if (varDepth === 0) out += ch;
+  }
+  return out;
+}
+
+/**
+ * Extracts mainline move tokens from PGN body.
  * Supports UCCI tokens ("h2e2") optionally paired with inline Chinese notation comments "{炮二平五}".
  */
 function extractMovesFromPgn(pgn: string): { ucci: string; label: string }[] {
-  const body = pgn.replace(/\[[^\]]*\]/g, ' ').trim();
+  const withoutHeaders = pgn.replace(/\[[^\]]*\]/g, ' ').trim();
+  if (!withoutHeaders) return [];
+  const body = stripPgnVariations(withoutHeaders).trim();
   if (!body) return [];
 
   const tokens: { ucci: string; label: string }[] = [];

@@ -34,7 +34,13 @@ import { formatDateShort, formatDateTime } from '../lib/format';
 import { parseXiangqiGame } from '../lib/xiangqiPgn';
 import type { AdminApiClient } from '../services/adminApi';
 import {
+  defaultGameCategoryForPack,
+  PACK_GAME_CATEGORY_LABELS,
+  type PackGameCategory,
+} from '../lib/i18nHelpers';
+import {
   ALL_LOCALES,
+  TARGET_LOCALES,
   type ContentPack,
   type ContentPackGame,
   type DailyPuzzleOverride,
@@ -52,9 +58,12 @@ import {
   type PuzzleTranslationDto,
   type ToastItem,
 } from '../types/admin';
+import { BatchTranslateModal } from './BatchTranslateModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
   createEmptyLocaleValues,
+  getTranslationBadge,
+  LOCALE_LABELS,
   LocaleTabsEditor,
   type LocaleFieldSpec,
   type LocaleMetaStatus,
@@ -81,6 +90,7 @@ type ContentSubView = 'pool' | 'overrides' | 'packs';
 interface ContentPublishingViewProps {
   api: AdminApiClient;
   refreshSignal: number;
+  mode?: 'packs' | 'daily';
   onNotify: (message: string, tone?: ToastItem['tone']) => void;
   onDataMutated: () => void;
 }
@@ -226,13 +236,22 @@ function formatPackStatus(status: PackStatus): { label: string; toneClass: strin
 export function ContentPublishingView({
   api,
   refreshSignal,
+  mode,
   onNotify,
   onDataMutated,
 }: ContentPublishingViewProps) {
   const todayIso = useMemo(() => getTodayIsoUtc8(), []);
 
   // Sub-view navigation
-  const [subView, setSubView] = useState<ContentSubView>('pool');
+  const [subView, setSubView] = useState<ContentSubView>(mode === 'packs' ? 'packs' : 'pool');
+
+  useEffect(() => {
+    if (mode === 'packs') {
+      setSubView('packs');
+    } else if (mode === 'daily') {
+      setSubView((prev) => (prev === 'packs' ? 'pool' : prev));
+    }
+  }, [mode]);
 
   // Core data state
   const [loading, setLoading] = useState(true);
@@ -316,7 +335,10 @@ export function ContentPublishingView({
 
   const [translatingGame, setTranslatingGame] = useState<ContentPackGame | null>(null);
   const [pgnImportText, setPgnImportText] = useState('');
+  const [importDefaultCategory, setImportDefaultCategory] = useState<PackGameCategory>('modern');
   const [importingPgn, setImportingPgn] = useState(false);
+  const [updatingGameId, setUpdatingGameId] = useState<string | null>(null);
+  const [batchTranslateMode, setBatchTranslateMode] = useState<'packs' | 'pack_games' | null>(null);
 
   // Board inspection modal & confirmation dialog
   const [boardPreview, setBoardPreview] = useState<BoardPreviewTarget | null>(null);
@@ -838,7 +860,7 @@ export function ContentPublishingView({
           subtitle: tr.subtitle || '',
           description: tr.description || '',
         };
-        statuses[loc] = { status: tr.status, isStale: tr.isStale };
+        statuses[loc] = { status: tr.status, isStale: tr.isStale, updatedAt: tr.updatedAt };
       } else if (loc === 'zh-CN') {
         values[loc] = {
           title: pack.title || '',
@@ -849,6 +871,79 @@ export function ContentPublishingView({
     }
     setEditingPackI18n({ pack, values, statuses });
   };
+
+  // Keep open pack i18n modal synced after remote AI translation / verify reloads
+  useEffect(() => {
+    if (!editingPackI18n) return;
+    const latest = packs.find((p) => p.id === editingPackI18n.pack.id);
+    if (!latest) return;
+    const changed =
+      latest.version !== editingPackI18n.pack.version ||
+      JSON.stringify(latest.translations ?? {}) !==
+        JSON.stringify(editingPackI18n.pack.translations ?? {});
+    if (changed) {
+      const values = createEmptyLocaleValues(PACK_I18N_FIELDS);
+      const statuses: Partial<Record<LocaleCode, LocaleMetaStatus>> = {};
+      for (const loc of ALL_LOCALES) {
+        const tr = latest.translations?.[loc];
+        if (tr) {
+          values[loc] = {
+            title: tr.title || '',
+            subtitle: tr.subtitle || '',
+            description: tr.description || '',
+          };
+          statuses[loc] = { status: tr.status, isStale: tr.isStale, updatedAt: tr.updatedAt };
+        } else if (loc === 'zh-CN') {
+          values[loc] = {
+            title: latest.title || '',
+            subtitle: latest.subtitle || '',
+            description: latest.description || '',
+          };
+        }
+      }
+      setEditingPackI18n({ pack: latest, values, statuses });
+    }
+  }, [packs, editingPackI18n]);
+
+  // Keep open pack drawer header metadata synced after remote reloads
+  useEffect(() => {
+    if (!activePack) return;
+    const latest = packs.find((p) => p.id === activePack.id);
+    if (
+      latest &&
+      (latest.version !== activePack.version ||
+        latest.gamesCount !== activePack.gamesCount ||
+        latest.updatedAt !== activePack.updatedAt)
+    ) {
+      setActivePack(latest);
+    }
+  }, [packs, activePack]);
+
+  const pendingPackIds = useMemo(
+    () =>
+      packs
+        .filter((p) =>
+          TARGET_LOCALES.some((loc) => {
+            const tr = p.translations?.[loc];
+            return !tr?.title?.trim() || Boolean(tr?.isStale);
+          }),
+        )
+        .map((p) => p.id),
+    [packs],
+  );
+
+  const pendingPackGameIds = useMemo(
+    () =>
+      packGames
+        .filter((g) =>
+          TARGET_LOCALES.some((loc) => {
+            const tr = g.translations?.[loc];
+            return !tr?.title?.trim() || Boolean(tr?.isStale);
+          }),
+        )
+        .map((g) => g.id),
+    [packGames],
+  );
 
   const handleSavePackI18n = async () => {
     if (!editingPackI18n || savingPackI18n) return;
@@ -932,6 +1027,7 @@ export function ContentPublishingView({
   const openPackDrawer = async (pack: ContentPack) => {
     setActivePack(pack);
     setPgnImportText('');
+    setImportDefaultCategory(defaultGameCategoryForPack(pack.category));
     setPackGamesLoading(true);
     try {
       const res = await api.getPackGames(pack.id);
@@ -941,6 +1037,22 @@ export function ContentPublishingView({
       setPackGames([]);
     } finally {
       setPackGamesLoading(false);
+    }
+  };
+
+  const handleChangeGameCategory = async (game: ContentPackGame, category: PackGameCategory) => {
+    if (!activePack || updatingGameId === game.id) return;
+    setUpdatingGameId(game.id);
+    try {
+      await api.patchPackGame(activePack.id, game.id, { category });
+      setPackGames((prev) => prev.map((g) => (g.id === game.id ? { ...g, category } : g)));
+      onNotify(`已将「${game.title}」调整为${PACK_GAME_CATEGORY_LABELS[category]}`, 'success');
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '更新棋谱分类失败', 'error');
+    } finally {
+      setUpdatingGameId(null);
     }
   };
 
@@ -964,7 +1076,10 @@ export function ContentPublishingView({
     }
     setImportingPgn(true);
     try {
-      const res = await api.importPackGames(activePack.id, { pgnText: pgnImportText });
+      const res = await api.importPackGames(activePack.id, {
+        pgnText: pgnImportText,
+        defaultCategory: importDefaultCategory,
+      });
       onNotify(
         `导入完成：新增 ${res.importedCount} 局，去重跳过 ${res.skippedDuplicateCount} 局，谱包共 ${res.totalGamesCount} 局`,
         res.importedCount > 0 ? 'success' : 'info',
@@ -1036,6 +1151,7 @@ export function ContentPublishingView({
   return (
     <div className="space-y-5">
       {/* Top segmented workbench switcher & inline summary counts */}
+      {mode !== 'packs' && (
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[var(--xq-border)] pb-3.5">
         <div
           role="tablist"
@@ -1056,12 +1172,16 @@ export function ContentPublishingView({
                 count: String(publishedOverridesCount),
                 icon: Calendar,
               },
-              {
-                key: 'packs',
-                label: '官方谱包',
-                count: `${publishedPacksCount}/${packs.length}`,
-                icon: BookOpen,
-              },
+              ...(mode === 'daily'
+                ? []
+                : [
+                    {
+                      key: 'packs' as const,
+                      label: '官方谱包',
+                      count: `${publishedPacksCount}/${packs.length}`,
+                      icon: BookOpen,
+                    },
+                  ]),
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1108,6 +1228,7 @@ export function ContentPublishingView({
           </span>
         </div>
       </div>
+      )}
 
       {/* Error banner */}
       {loadError && (
@@ -2092,14 +2213,26 @@ export function ContentPublishingView({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowPackCreator((v) => !v)}
-              className="inline-flex min-h-[44px] md:min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-2 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 transition-all whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-4 w-4" />
-              新建精选谱包
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {packs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBatchTranslateMode('packs')}
+                  className="inline-flex min-h-[44px] md:min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-violet-500/45 bg-violet-500/15 px-3 py-2 text-[13px] font-medium text-violet-200 hover:bg-violet-500/25 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Languages className="h-4 w-4" />
+                  AI 批量补全三语
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowPackCreator((v) => !v)}
+                className="inline-flex min-h-[44px] md:min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-2 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 transition-all whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                新建精选谱包
+              </button>
+            </div>
           </div>
 
           {/* Collapsible pack creation form */}
@@ -2246,6 +2379,27 @@ export function ContentPublishingView({
                               {pack.slug}
                               {pack.subtitle ? ` · ${pack.subtitle}` : ''}
                             </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {TARGET_LOCALES.map((loc) => {
+                                const tr = pack.translations?.[loc];
+                                const badge = getTranslationBadge(loc, Boolean(tr?.title?.trim()), {
+                                  status: tr?.status,
+                                  isStale: tr?.isStale,
+                                  updatedAt: tr?.updatedAt,
+                                });
+                                return (
+                                  <span
+                                    key={loc}
+                                    title={`${LOCALE_LABELS[loc].full}: ${badge.label}${
+                                      tr?.updatedAt ? ` · ${formatDateTime(tr.updatedAt)}` : ''
+                                    }`}
+                                    className={`inline-flex items-center rounded border px-1 py-0 text-[10px] leading-4 ${badge.className}`}
+                                  >
+                                    {LOCALE_LABELS[loc].short}
+                                  </span>
+                                );
+                              })}
+                            </div>
                           </td>
                           <td className="px-3 py-3 whitespace-nowrap">
                             <span className="text-[var(--xq-text-primary)]">
@@ -2341,11 +2495,39 @@ export function ContentPublishingView({
                         </div>
                         <span className={`shrink-0 text-[12px] ${st.toneClass}`}>{st.label}</span>
                       </div>
-                      <div className="font-mono-num text-[12px] text-[var(--xq-text-secondary)]">
-                        {pack.gamesCount} 局棋谱 · v{pack.version} · 更新于{' '}
-                        {formatDateShort(pack.updatedAt)}
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[12px] text-[var(--xq-text-secondary)]">
+                        <span>
+                          {pack.gamesCount} 局棋谱 · v{pack.version} · 更新于{' '}
+                          {formatDateShort(pack.updatedAt)}
+                        </span>
+                        {TARGET_LOCALES.map((loc) => {
+                          const tr = pack.translations?.[loc];
+                          const badge = getTranslationBadge(loc, Boolean(tr?.title?.trim()), {
+                            status: tr?.status,
+                            isStale: tr?.isStale,
+                            updatedAt: tr?.updatedAt,
+                          });
+                          return (
+                            <span
+                              key={loc}
+                              title={`${LOCALE_LABELS[loc].full}: ${badge.label}`}
+                              className={`inline-flex items-center rounded border px-1 py-0 text-[10px] leading-4 ${badge.className}`}
+                            >
+                              {LOCALE_LABELS[loc].short}
+                            </span>
+                          );
+                        })}
                       </div>
-                      <div className="flex items-center gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openPackI18nModal(pack)}
+                          aria-label={`多语言 ${pack.title}`}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[var(--xq-border)] px-3 text-[13px] text-[var(--xq-text-primary)] whitespace-nowrap"
+                        >
+                          <Languages className="h-4 w-4" />
+                          <span>多语言</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => openPackDrawer(pack)}
@@ -2464,7 +2646,22 @@ export function ContentPublishingView({
                   className="font-mono-num w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] p-3 text-[12px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
                 />
 
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[12px] text-[var(--xq-text-secondary)]">
+                    <label htmlFor="pgn-default-category">默认分类：</label>
+                    <select
+                      id="pgn-default-category"
+                      value={importDefaultCategory}
+                      onChange={(e) => setImportDefaultCategory(e.target.value as PackGameCategory)}
+                      className="rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 py-1 text-[12px] text-[var(--xq-text-primary)]"
+                    >
+                      {(Object.keys(PACK_GAME_CATEGORY_LABELS) as PackGameCategory[]).map((cat) => (
+                        <option key={cat} value={cat}>
+                          {PACK_GAME_CATEGORY_LABELS[cat]} ({cat})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <button
                     type="button"
                     onClick={handleImportPackGames}
@@ -2479,13 +2676,25 @@ export function ContentPublishingView({
 
               {/* Games List */}
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold text-[var(--xq-text-primary)]">
-                    谱包内棋谱目录
-                  </span>
-                  <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
-                    共 {packGames.length} 局
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[13px] font-semibold text-[var(--xq-text-primary)]">
+                      谱包内棋谱目录
+                    </span>
+                    <span className="font-mono-num text-[12px] text-[var(--xq-text-muted)]">
+                      共 {packGames.length} 局
+                    </span>
+                  </div>
+                  {packGames.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setBatchTranslateMode('pack_games')}
+                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-violet-500/45 bg-violet-500/15 px-2.5 text-[12px] font-medium text-violet-200 hover:bg-violet-500/25 cursor-pointer whitespace-nowrap"
+                    >
+                      <Languages className="h-3.5 w-3.5" />
+                      AI 批量翻译本包棋谱
+                    </button>
+                  )}
                 </div>
 
                 {packGamesLoading ? (
@@ -2509,18 +2718,63 @@ export function ContentPublishingView({
                         className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 px-3.5 py-3 hover:bg-[var(--xq-bg-elevated)]/40"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
                               #{game.sortOrder}
                             </span>
                             <span className="text-[13px] font-medium text-[var(--xq-text-primary)] truncate">
                               {game.title}
                             </span>
+                            <select
+                              aria-label={`修改棋谱 ${game.title} 分类`}
+                              disabled={updatingGameId === game.id}
+                              value={
+                                game.category && game.category in PACK_GAME_CATEGORY_LABELS
+                                  ? game.category
+                                  : 'modern'
+                              }
+                              onChange={(e) =>
+                                void handleChangeGameCategory(
+                                  game,
+                                  e.target.value as PackGameCategory,
+                                )
+                              }
+                              className="rounded border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--xq-text-secondary)]"
+                            >
+                              {(Object.keys(PACK_GAME_CATEGORY_LABELS) as PackGameCategory[]).map(
+                                (cat) => (
+                                  <option key={cat} value={cat}>
+                                    {PACK_GAME_CATEGORY_LABELS[cat]}
+                                  </option>
+                                ),
+                              )}
+                            </select>
                           </div>
-                          <div className="mt-0.5 text-[12px] text-[var(--xq-text-muted)] truncate">
-                            {game.event || '精选收录'}
-                            {game.opening ? ` · ${game.opening}` : ''} ·{' '}
-                            <span className="font-mono-num">{game.result}</span>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--xq-text-muted)]">
+                            <span className="truncate">
+                              {game.event || '精选收录'}
+                              {game.opening ? ` · ${game.opening}` : ''} ·{' '}
+                              <span className="font-mono-num">{game.result}</span>
+                            </span>
+                            {TARGET_LOCALES.map((loc) => {
+                              const tr = game.translations?.[loc];
+                              const badge = getTranslationBadge(loc, Boolean(tr?.title?.trim()), {
+                                status: tr?.status,
+                                isStale: tr?.isStale,
+                                updatedAt: tr?.updatedAt,
+                              });
+                              return (
+                                <span
+                                  key={loc}
+                                  title={`${LOCALE_LABELS[loc].full}: ${badge.label}${
+                                    tr?.updatedAt ? ` · ${formatDateTime(tr.updatedAt)}` : ''
+                                  }`}
+                                  className={`inline-flex items-center rounded border px-1 py-0 text-[10px] leading-4 ${badge.className}`}
+                                >
+                                  {LOCALE_LABELS[loc].short}
+                                </span>
+                              );
+                            })}
                           </div>
                         </div>
 
@@ -2788,7 +3042,7 @@ export function ContentPublishingView({
               onNotify={onNotify}
               onAfterRemoteAction={async () => {
                 await loadAll();
-                setEditingPackI18n(null);
+                onDataMutated();
               }}
             />
             <div className="flex justify-end gap-2">
@@ -2891,6 +3145,46 @@ export function ContentPublishingView({
           onNotify={onNotify}
         />
       )}
+
+      {/* ==================== BATCH AI TRANSLATE MODAL ==================== */}
+      <BatchTranslateModal
+        open={batchTranslateMode !== null}
+        entityType={batchTranslateMode === 'pack_games' ? 'content_pack_game' : 'content_pack'}
+        entityLabel={
+          batchTranslateMode === 'pack_games' && activePack
+            ? `谱包棋谱 · ${activePack.title}`
+            : '云端棋谱包'
+        }
+        api={api}
+        selectedEntityIds={
+          batchTranslateMode === 'pack_games' ? packGames.map((g) => g.id) : undefined
+        }
+        allEntityIds={
+          batchTranslateMode === 'pack_games'
+            ? packGames.map((g) => g.id)
+            : packs.map((p) => p.id)
+        }
+        pendingEntityIds={
+          batchTranslateMode === 'pack_games' ? pendingPackGameIds : pendingPackIds
+        }
+        pendingEstimate={
+          batchTranslateMode === 'pack_games'
+            ? pendingPackGameIds.length
+            : pendingPackIds.length
+        }
+        initialScope={batchTranslateMode === 'pack_games' ? 'selected' : 'all'}
+        onClose={() => setBatchTranslateMode(null)}
+        onProgressReload={async () => {
+          if (batchTranslateMode === 'pack_games' && activePack) {
+            const [gamesRes] = await Promise.all([api.getPackGames(activePack.id), loadAll()]);
+            setPackGames(gamesRes.games);
+          } else {
+            await loadAll();
+          }
+          onDataMutated();
+        }}
+        onNotify={onNotify}
+      />
 
       {/* ==================== CONFIRMATION DIALOG ==================== */}
       <ConfirmDialog

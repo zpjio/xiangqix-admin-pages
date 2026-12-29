@@ -69,6 +69,7 @@ function buildInitialLocaleDto(game: ContentPackGame, locale: LocaleCode): GameT
       comments: { ...(existing.comments || {}) },
       status: existing.status,
       isStale: existing.isStale,
+      updatedAt: existing.updatedAt,
     };
   }
   if (locale === 'zh-CN') {
@@ -180,11 +181,16 @@ export function MoveCommentsTranslator({
     }
     setSaving(true);
     try {
+      const nextStatus =
+        overrideStatus ??
+        (activeLocale === 'zh-CN'
+          ? 'verified'
+          : currentDraft.status === 'verified'
+            ? 'verified'
+            : 'reviewed');
       await api.upsertPackGameI18n(packId, game.id, activeLocale, {
         ...currentDraft,
-        status:
-          overrideStatus ??
-          (activeLocale === 'zh-CN' ? 'verified' : currentDraft.status || 'reviewed'),
+        status: nextStatus,
       });
       onNotify(`已保存「${game.title}」的 ${LOCALE_LABELS[activeLocale].short} 译文与着法注释`, 'success');
       await onSaved();
@@ -263,6 +269,7 @@ export function MoveCommentsTranslator({
               const badge = getTranslationBadge(loc, Boolean(d.title.trim()), {
                 status: d.status,
                 isStale: d.isStale,
+                updatedAt: d.updatedAt,
               });
               const active = activeLocale === loc;
               return (
@@ -286,6 +293,11 @@ export function MoveCommentsTranslator({
           </div>
 
           <div className="flex items-center gap-2">
+            {activeLocale !== 'zh-CN' && currentDraft.updatedAt ? (
+              <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                更新于 {new Date(currentDraft.updatedAt).toLocaleString('zh-CN')}
+              </span>
+            ) : null}
             <button
               type="button"
               disabled={translating}

@@ -56,3 +56,19 @@ test('parseXiangqiGame gracefully reports malformed FEN without throwing', () =>
   assert.ok(parsed.error);
   assert.equal(parsed.steps.length, 0);
 });
+
+test('parseXiangqiGame replays branched PGN mainline without splicing variations', () => {
+  const pgn = `[Title "中炮过河车对屏风马 · 锦标赛三大主流变例"]
+[Event "锦标赛主武器"]
+[Red "执红专修"]
+[Black "应对变例"]
+[Result "*"]
+1. h2e2 {当头炮直指中卒 (主变)} h9g7 2. h0g2 i9h9 3. i0h0 b9c7 4. c3c4 {挺七兵活通马路} g6g5 (4... c6c5 {分支一：黑方改挺3卒} 5. h0h6 c7d5 6. h6g6 c9e7 7. b0c2) 5. h0h6 {红车果断过河} h7i7 (5... g7f5 {分支二：右马盘河} 6. b0c2 c9e7 7. b2a2 a9b9 8. a0b0) 6. h6g6 i7i8 7. b0c2 c9e7 8. a0b0 *`;
+
+  const parsed = parseXiangqiGame({ pgn });
+  assert.equal(parsed.valid, true);
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.steps.length, 15);
+  assert.equal(parsed.steps[0].label, '当头炮直指中卒 (主变)');
+  assert.equal(parsed.steps[14].ucci, 'a0b0');
+});

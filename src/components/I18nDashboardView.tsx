@@ -49,6 +49,35 @@ export function I18nDashboardView({
     locales: LocaleCode[];
     pendingEstimate?: number;
   } | null>(null);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+
+  const handleRetryJob = async (job: TranslationJobDto) => {
+    if (retryingJobId) return;
+    if (!TARGET_LOCALES.includes(job.targetLocale as LocaleCode)) {
+      onNotify(`不支持重试目标语种: ${job.targetLocale}`, 'warning');
+      return;
+    }
+    setRetryingJobId(job.id);
+    try {
+      const res = await api.triggerI18nTranslate({
+        entityType: job.entityType,
+        entityId: job.entityId,
+        targetLocales: [job.targetLocale as LocaleCode],
+        force: true,
+      });
+      if (res.succeeded > 0) {
+        onNotify(`重试成功：${job.entityId} [${job.targetLocale}]`, 'success');
+      } else {
+        const errText = res.results.find((r) => r.error)?.error || '重试失败';
+        onNotify(`重试失败：${job.entityId} [${job.targetLocale}] — ${errText}`, 'error');
+      }
+      await loadData();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '重试请求异常', 'error');
+    } finally {
+      setRetryingJobId(null);
+    }
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -190,7 +219,7 @@ export function I18nDashboardView({
             内容表 × 四语种覆盖矩阵
           </h3>
           <span className="text-[11px] text-[var(--xq-text-muted)]">
-            点击单格或整行「AI 补全」将自动仅翻译缺失与过期记录（单批最多 20 条）
+            点击单格或整行「AI 补全」将自动仅翻译缺失与过期记录（支持按批分片、随时停止与失败项一键重试）
           </span>
         </div>
 
@@ -232,6 +261,7 @@ export function I18nDashboardView({
                         const cell = row.locales.find((c) => c.locale === loc);
                         const translated = cell?.translated ?? 0;
                         const verified = cell?.verified ?? 0;
+                        const reviewed = cell?.reviewed ?? 0;
                         const machine = cell?.machine ?? 0;
                         const stale = cell?.stale ?? 0;
                         const missing = cell?.missing ?? 0;
@@ -261,6 +291,9 @@ export function I18nDashboardView({
                               <div className="flex flex-wrap items-center gap-1 text-[10px]">
                                 {verified > 0 && (
                                   <span className="text-emerald-400">审定 {verified}</span>
+                                )}
+                                {reviewed > 0 && (
+                                  <span className="text-sky-400">复核 {reviewed}</span>
                                 )}
                                 {machine > 0 && (
                                   <span className="text-violet-400">AI {machine}</span>
@@ -367,9 +400,22 @@ export function I18nDashboardView({
                           <span className="text-amber-400">{job.status}</span>
                         )}
                         {job.errorMessage && (
-                          <span className="text-[11px] text-rose-300 truncate max-w-xs">
+                          <span
+                            title={job.errorMessage}
+                            className="text-[11px] text-rose-300 truncate max-w-xs"
+                          >
                             {job.errorMessage}
                           </span>
+                        )}
+                        {job.status === 'failed' && (
+                          <button
+                            type="button"
+                            disabled={retryingJobId === job.id}
+                            onClick={() => void handleRetryJob(job)}
+                            className="shrink-0 rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-300 hover:bg-violet-500/25 disabled:opacity-50 cursor-pointer"
+                          >
+                            {retryingJobId === job.id ? '重试中…' : '重试'}
+                          </button>
                         )}
                       </div>
                     </td>

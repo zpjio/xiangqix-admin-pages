@@ -186,7 +186,7 @@ function buildLocaleStatusesFromItem(item: TrainingPuzzleItem): Partial<Record<L
   for (const loc of ALL_LOCALES) {
     const tr = item.translations?.[loc];
     if (tr) {
-      out[loc] = { status: tr.status, isStale: tr.isStale };
+      out[loc] = { status: tr.status, isStale: tr.isStale, updatedAt: tr.updatedAt };
     }
   }
   return out;
@@ -362,11 +362,14 @@ export function TrainingPuzzlesPanel({
     });
   };
 
-  // Keep open edit drawer synced after remote AI translation reloads the list
+  // Keep open edit drawer synced after remote AI translation or status changes reload the list
   useEffect(() => {
     if (!editItem) return;
     const latest = items.find((i) => i.itemKey === editItem.itemKey);
-    if (latest && latest.version !== editItem.version) {
+    if (!latest) return;
+    const trChanged =
+      JSON.stringify(latest.translations ?? {}) !== JSON.stringify(editItem.translations ?? {});
+    if (latest.version !== editItem.version || trChanged) {
       setEditItem(latest);
       setEditLocaleValues(buildLocaleValuesFromItem(latest));
     }
@@ -457,17 +460,18 @@ export function TrainingPuzzlesPanel({
     }
   };
 
-  const pendingTranslationItems = useMemo(() => {
-    let count = 0;
+  const pendingTranslationIds = useMemo(() => {
+    const ids: string[] = [];
     for (const it of items) {
       const needs = TARGET_LOCALES.some((loc) => {
         const tr = it.translations?.[loc];
         return !tr?.title?.trim() || Boolean(tr?.isStale);
       });
-      if (needs) count += 1;
+      if (needs) ids.push(it.itemKey);
     }
-    return count;
+    return ids;
   }, [items]);
+  const pendingTranslationItems = pendingTranslationIds.length;
 
   const openBatchTranslateModal = (initialScope?: 'selected' | '20') => {
     setTranslateInitialScope(initialScope);
@@ -1037,11 +1041,15 @@ export function TrainingPuzzlesPanel({
                               const badge = getTranslationBadge(loc, Boolean(tr?.title?.trim()), {
                                 status: tr?.status,
                                 isStale: tr?.isStale,
+                                updatedAt: tr?.updatedAt,
                               });
+                              const titleTip = `${LOCALE_LABELS[loc].full}: ${badge.label}${
+                                tr?.updatedAt ? ` · ${new Date(tr.updatedAt).toLocaleString('zh-CN')}` : ''
+                              }`;
                               return (
                                 <span
                                   key={loc}
-                                  title={`${LOCALE_LABELS[loc].full}: ${badge.label}`}
+                                  title={titleTip}
                                   className={`inline-flex items-center rounded border px-1 py-0 text-[10px] leading-4 ${badge.className}`}
                                 >
                                   {LOCALE_LABELS[loc].short}
@@ -1471,6 +1479,7 @@ export function TrainingPuzzlesPanel({
         api={api}
         selectedEntityIds={Array.from(selectedKeys)}
         allEntityIds={items.map((it) => it.itemKey)}
+        pendingEntityIds={pendingTranslationIds}
         pendingEstimate={pendingTranslationItems}
         initialScope={translateInitialScope}
         onClose={() => setTranslateModalOpen(false)}

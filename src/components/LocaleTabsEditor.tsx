@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CheckCircle2, Sparkles } from 'lucide-react';
+import { formatDateTime } from '../lib/format';
 import type { AdminApiClient } from '../services/adminApi';
 import {
   ALL_LOCALES,
@@ -26,6 +27,7 @@ export interface LocaleRecordValue {
 export interface LocaleMetaStatus {
   status?: TranslationStatus | string | null;
   isStale?: boolean | null;
+  updatedAt?: number | null;
 }
 
 interface LocaleTabsEditorProps {
@@ -85,7 +87,7 @@ export function getTranslationBadge(
       };
     case 'machine':
       return {
-        label: 'AI初翻',
+        label: 'AI已译',
         className: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
       };
     default:
@@ -253,7 +255,14 @@ export function LocaleTabsEditor({
       <div className={compact ? 'p-3 space-y-2.5' : 'p-3.5 space-y-3'}>
         {activeLocale !== 'zh-CN' && (
           <div className="rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-surface)]/80 px-3 py-2 text-[11px] space-y-1">
-            <div className="font-medium text-[var(--xq-text-muted)]">简体中文源文参考 (zh-CN)</div>
+            <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-[var(--xq-text-muted)]">
+              <span>简体中文源文参考 (zh-CN)</span>
+              {statuses?.[activeLocale]?.updatedAt ? (
+                <span className="font-mono-num text-[10px]">
+                  当前译文更新于 {formatDateTime(statuses[activeLocale]!.updatedAt!)}
+                </span>
+              ) : null}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
               {fields.map((f) => (
                 <div key={f.key} className="truncate text-[var(--xq-text-secondary)]">

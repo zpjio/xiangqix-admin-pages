@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Sparkles, X } from 'lucide-react';
+import { BookOpen, Calendar, Sparkles, X } from 'lucide-react';
 import type { AdminApiClient } from '../services/adminApi';
 import type { ToastItem, TrainingPuzzleItem } from '../types/admin';
 import { ContentPublishingView } from './ContentPublishingView';
@@ -13,7 +13,7 @@ interface ContentHubViewProps {
   onDataMutated: () => void;
 }
 
-type HubSection = 'training' | 'publishing';
+type HubSection = 'training' | 'packs' | 'daily';
 
 interface BoardPreviewTarget {
   title: string;
@@ -90,16 +90,31 @@ export function ContentHubView({
           <button
             type="button"
             role="tab"
-            aria-selected={section === 'publishing'}
-            onClick={() => setSection('publishing')}
+            aria-selected={section === 'packs'}
+            onClick={() => setSection('packs')}
             className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-[13px] font-medium transition-colors whitespace-nowrap ${
-              section === 'publishing'
+              section === 'packs'
                 ? 'bg-[var(--xq-accent-bg)] text-[var(--xq-accent-fg)]'
                 : 'text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
             }`}
           >
             <BookOpen className="h-3.5 w-3.5 shrink-0" />
-            <span>官方谱包与日历轮播（预留）</span>
+            <span>云端棋谱库</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={section === 'daily'}
+            onClick={() => setSection('daily')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-[13px] font-medium transition-colors whitespace-nowrap ${
+              section === 'daily'
+                ? 'bg-[var(--xq-accent-bg)] text-[var(--xq-accent-fg)]'
+                : 'text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)]'
+            }`}
+          >
+            <Calendar className="h-3.5 w-3.5 shrink-0" />
+            <span>每日一局与残局池</span>
           </button>
         </div>
       </div>
@@ -118,6 +133,7 @@ export function ContentHubView({
         <ContentPublishingView
           api={api}
           refreshSignal={refreshSignal}
+          mode={section}
           onNotify={onNotify}
           onDataMutated={onDataMutated}
         />

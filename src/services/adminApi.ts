@@ -135,8 +135,22 @@ export interface AdminApiClient {
   getPackGames(packId: string): Promise<{ games: ContentPackGame[] }>;
   importPackGames(
     packId: string,
-    payload: { pgnText: string; defaultTags?: string[] },
+    payload: {
+      pgnText: string;
+      defaultCategory?: 'modern' | 'ancient' | 'opening' | 'endgame';
+      defaultTags?: string[];
+    },
   ): Promise<ImportPackGamesResponse>;
+  patchPackGame(
+    packId: string,
+    gameId: string,
+    payload: {
+      category?: 'modern' | 'ancient' | 'opening' | 'endgame';
+      sortOrder?: number;
+      gameDate?: string;
+      result?: string;
+    },
+  ): Promise<{ ok: boolean; packId: string; gameId: string; category: string }>;
   upsertPackGameI18n(
     packId: string,
     gameId: string,
@@ -553,11 +567,37 @@ export class LiveAdminApiClient implements AdminApiClient {
     );
   }
 
-  importPackGames(packId: string, payload: { pgnText: string; defaultTags?: string[] }) {
+  importPackGames(
+    packId: string,
+    payload: {
+      pgnText: string;
+      defaultCategory?: 'modern' | 'ancient' | 'opening' | 'endgame';
+      defaultTags?: string[];
+    },
+  ) {
     return this.request<ImportPackGamesResponse>(
       `/v1/admin/content/packs/${encodeURIComponent(packId)}/games`,
       {
         method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
+  patchPackGame(
+    packId: string,
+    gameId: string,
+    payload: {
+      category?: 'modern' | 'ancient' | 'opening' | 'endgame';
+      sortOrder?: number;
+      gameDate?: string;
+      result?: string;
+    },
+  ) {
+    return this.request<{ ok: boolean; packId: string; gameId: string; category: string }>(
+      `/v1/admin/content/packs/${encodeURIComponent(packId)}/games/${encodeURIComponent(gameId)}`,
+      {
+        method: 'PATCH',
         body: JSON.stringify(payload),
       },
     );
