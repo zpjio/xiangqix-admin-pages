@@ -1,29 +1,13 @@
 import type { LocaleCode, PackCategory, TriggerTranslateResultItem } from '../types/admin';
 
-export type PackGameCategory = 'modern' | 'ancient' | 'opening' | 'endgame';
+export type PackGameCategory = PackCategory;
 
 export const PACK_GAME_CATEGORY_LABELS: Record<PackGameCategory, string> = {
   modern: '现代名局',
-  ancient: '古谱经典',
+  ancient: '古谱名局',
   opening: '开局定式',
-  endgame: '残局排局',
+  endgame: '经典残局',
 };
-
-/** Maps a content pack's category to the default category for imported PGN games. */
-export function defaultGameCategoryForPack(packCategory: PackCategory): PackGameCategory {
-  switch (packCategory) {
-    case 'classic':
-      return 'ancient';
-    case 'opening':
-      return 'opening';
-    case 'endgame':
-      return 'endgame';
-    case 'master':
-    case 'tournament':
-    default:
-      return 'modern';
-  }
-}
 
 export function failedSlotKey(entityId: string, locale: LocaleCode | string): string {
   return `${entityId}::${locale}`;

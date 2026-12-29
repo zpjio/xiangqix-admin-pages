@@ -612,7 +612,7 @@ export interface SyncRecordDetail extends SyncRecordSummary {
   };
 }
 
-export type PackCategory = 'classic' | 'master' | 'tournament' | 'opening' | 'endgame';
+export type PackCategory = 'modern' | 'ancient' | 'opening' | 'endgame';
 export type PackStatus = 'draft' | 'published' | 'archived';
 export type PackTier = PlanCode;
 

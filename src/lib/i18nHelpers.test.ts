@@ -1,18 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  defaultGameCategoryForPack,
   failedSlotKey,
   groupFailedSlotsByLocale,
+  PACK_GAME_CATEGORY_LABELS,
 } from './i18nHelpers';
 import { getTranslationBadge } from '../components/LocaleTabsEditor';
 
-test('defaultGameCategoryForPack maps pack categories sensibly', () => {
-  assert.equal(defaultGameCategoryForPack('classic'), 'ancient');
-  assert.equal(defaultGameCategoryForPack('opening'), 'opening');
-  assert.equal(defaultGameCategoryForPack('endgame'), 'endgame');
-  assert.equal(defaultGameCategoryForPack('master'), 'modern');
-  assert.equal(defaultGameCategoryForPack('tournament'), 'modern');
+test('PACK_GAME_CATEGORY_LABELS matches unified 4-category schema', () => {
+  assert.deepEqual(Object.keys(PACK_GAME_CATEGORY_LABELS), [
+    'modern',
+    'ancient',
+    'opening',
+    'endgame',
+  ]);
+  assert.equal(PACK_GAME_CATEGORY_LABELS.modern, '现代名局');
+  assert.equal(PACK_GAME_CATEGORY_LABELS.ancient, '古谱名局');
+  assert.equal(PACK_GAME_CATEGORY_LABELS.opening, '开局定式');
+  assert.equal(PACK_GAME_CATEGORY_LABELS.endgame, '经典残局');
 });
 
 test('groupFailedSlotsByLocale deduplicates and chunks exact failed slots', () => {

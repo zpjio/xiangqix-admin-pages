@@ -34,7 +34,6 @@ import { formatDateShort, formatDateTime } from '../lib/format';
 import { parseXiangqiGame } from '../lib/xiangqiPgn';
 import type { AdminApiClient } from '../services/adminApi';
 import {
-  defaultGameCategoryForPack,
   PACK_GAME_CATEGORY_LABELS,
   type PackGameCategory,
 } from '../lib/i18nHelpers';
@@ -117,11 +116,10 @@ interface PendingConfirmState {
 }
 
 const PACK_CATEGORY_OPTIONS: SelectOption<PackCategory>[] = [
-  { value: 'classic', label: '经典古谱', description: '橘中秘、梅花谱、适情雅趣等' },
-  { value: 'master', label: '名家精选', description: '全国冠军与特级大师代表局' },
-  { value: 'tournament', label: '大赛精讲', description: '象甲、碧桂园杯等巅峰赛事' },
-  { value: 'opening', label: '开局飞刀', description: '中炮、屏风马、仙人指路布局' },
-  { value: 'endgame', label: '实用残局', description: '车兵、马炮、双车例胜例和' },
+  { value: 'modern', label: '现代名局', description: '名家代表局、甲级联赛与现代大赛精讲' },
+  { value: 'ancient', label: '古谱名局', description: '橘中秘、梅花谱、适情雅趣、竹香斋等' },
+  { value: 'opening', label: '开局定式', description: '主流布局体系、变着树与开局飞刀' },
+  { value: 'endgame', label: '经典残局', description: '实用残局、经典排局与古谱残局赏析' },
 ];
 
 const PACK_TIER_OPTIONS: SelectOption<PackTier>[] = [
@@ -161,11 +159,10 @@ const OVERRIDE_STATUS_OPTIONS: SelectOption<'published' | 'draft'>[] = [
 ];
 
 const PACK_CATEGORY_LABEL: Record<PackCategory, string> = {
-  classic: '经典古谱',
-  master: '名家精选',
-  tournament: '大赛精讲',
-  opening: '开局飞刀',
-  endgame: '实用残局',
+  modern: '现代名局',
+  ancient: '古谱名局',
+  opening: '开局定式',
+  endgame: '经典残局',
 };
 
 const PUZZLE_CATEGORY_LABEL: Record<PuzzleCategory, string> = {
@@ -295,7 +292,7 @@ export function ContentPublishingView({
   const [packSlug, setPackSlug] = useState('');
   const [packTitle, setPackTitle] = useState('');
   const [packSubtitle, setPackSubtitle] = useState('');
-  const [packCategory, setPackCategory] = useState<PackCategory>('classic');
+  const [packCategory, setPackCategory] = useState<PackCategory>('modern');
   const [packTier, setPackTier] = useState<PackTier>('free');
   const [packDescription, setPackDescription] = useState('');
   const [creatingPack, setCreatingPack] = useState(false);
@@ -309,7 +306,7 @@ export function ContentPublishingView({
   const [editPackTitle, setEditPackTitle] = useState('');
   const [editPackSubtitle, setEditPackSubtitle] = useState('');
   const [editPackDescription, setEditPackDescription] = useState('');
-  const [editPackCategory, setEditPackCategory] = useState<PackCategory>('classic');
+  const [editPackCategory, setEditPackCategory] = useState<PackCategory>('modern');
   const [editPackTier, setEditPackTier] = useState<PackTier>('free');
   const [editPackTags, setEditPackTags] = useState('');
   const [savingPackEdit, setSavingPackEdit] = useState(false);
@@ -1031,7 +1028,7 @@ export function ContentPublishingView({
     setActivePack(pack);
     setPgnImportText('');
     setPgnPreview(null);
-    setImportDefaultCategory(defaultGameCategoryForPack(pack.category));
+    setImportDefaultCategory(pack.category);
     setPackGamesLoading(true);
     try {
       const res = await api.getPackGames(pack.id);
