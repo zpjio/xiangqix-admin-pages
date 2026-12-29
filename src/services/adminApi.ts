@@ -39,6 +39,7 @@ import type {
   OverviewResponse,
   PackStatus,
   PlanCode,
+  PreviewPackGamesResponse,
   PuzzlePoolItem,
   BatchRedeemCodesActionPayload,
   BatchRedeemCodesActionResponse,
@@ -133,6 +134,14 @@ export interface AdminApiClient {
   updateContentPackStatus(packId: string, status: PackStatus): Promise<void>;
   deleteContentPack(packId: string): Promise<void>;
   getPackGames(packId: string): Promise<{ games: ContentPackGame[] }>;
+  previewPackGames(
+    packId: string,
+    payload: {
+      pgnText: string;
+      defaultCategory?: 'modern' | 'ancient' | 'opening' | 'endgame';
+      defaultTags?: string[];
+    },
+  ): Promise<PreviewPackGamesResponse>;
   importPackGames(
     packId: string,
     payload: {
@@ -564,6 +573,23 @@ export class LiveAdminApiClient implements AdminApiClient {
   getPackGames(packId: string) {
     return this.request<{ games: ContentPackGame[] }>(
       `/v1/admin/content/packs/${encodeURIComponent(packId)}/games`,
+    );
+  }
+
+  previewPackGames(
+    packId: string,
+    payload: {
+      pgnText: string;
+      defaultCategory?: 'modern' | 'ancient' | 'opening' | 'endgame';
+      defaultTags?: string[];
+    },
+  ) {
+    return this.request<PreviewPackGamesResponse>(
+      `/v1/admin/content/packs/${encodeURIComponent(packId)}/games/preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
     );
   }
 

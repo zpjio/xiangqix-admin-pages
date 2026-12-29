@@ -51,6 +51,7 @@ import {
   type PackStatus,
   type PackTier,
   type PackTranslationDto,
+  type PreviewPackGamesResponse,
   type PuzzleCategory,
   type PuzzleDifficulty,
   type PuzzlePoolItem,
@@ -337,6 +338,8 @@ export function ContentPublishingView({
   const [pgnImportText, setPgnImportText] = useState('');
   const [importDefaultCategory, setImportDefaultCategory] = useState<PackGameCategory>('modern');
   const [importingPgn, setImportingPgn] = useState(false);
+  const [previewingPgn, setPreviewingPgn] = useState(false);
+  const [pgnPreview, setPgnPreview] = useState<PreviewPackGamesResponse | null>(null);
   const [updatingGameId, setUpdatingGameId] = useState<string | null>(null);
   const [batchTranslateMode, setBatchTranslateMode] = useState<'packs' | 'pack_games' | null>(null);
 
@@ -1027,6 +1030,7 @@ export function ContentPublishingView({
   const openPackDrawer = async (pack: ContentPack) => {
     setActivePack(pack);
     setPgnImportText('');
+    setPgnPreview(null);
     setImportDefaultCategory(defaultGameCategoryForPack(pack.category));
     setPackGamesLoading(true);
     try {
@@ -1062,10 +1066,35 @@ export function ContentPublishingView({
     const reader = new FileReader();
     reader.onload = () => {
       setPgnImportText(String(reader.result || ''));
+      setPgnPreview(null);
       onNotify(`已载入 PGN 文件 ${file.name}`, 'info');
     };
     reader.readAsText(file, 'utf-8');
     e.target.value = '';
+  };
+
+  const handlePreviewPackGames = async () => {
+    if (!activePack) return;
+    if (!pgnImportText.trim()) {
+      onNotify('请先粘贴或上传 PGN 棋谱文本', 'warning');
+      return;
+    }
+    setPreviewingPgn(true);
+    try {
+      const res = await api.previewPackGames(activePack.id, {
+        pgnText: pgnImportText,
+        defaultCategory: importDefaultCategory,
+      });
+      setPgnPreview(res);
+      onNotify(
+        `预检完成：共 ${res.total} 局，可导入 ${res.validCount} 局，重复 ${res.duplicateCount} 局，异常 ${res.invalidCount} 局`,
+        res.invalidCount > 0 ? 'warning' : 'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '服务端预检失败', 'error');
+    } finally {
+      setPreviewingPgn(false);
+    }
   };
 
   const handleImportPackGames = async () => {
@@ -1085,6 +1114,7 @@ export function ContentPublishingView({
         res.importedCount > 0 ? 'success' : 'info',
       );
       setPgnImportText('');
+      setPgnPreview(null);
       const [gamesRes] = await Promise.all([api.getPackGames(activePack.id), loadAll()]);
       setPackGames(gamesRes.games);
       setActivePack((prev) =>
@@ -2620,7 +2650,10 @@ export function ContentPublishingView({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setPgnImportText(SAMPLE_MULTI_PGN)}
+                      onClick={() => {
+                        setPgnImportText(SAMPLE_MULTI_PGN);
+                        setPgnPreview(null);
+                      }}
                       className="min-h-[34px] rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] whitespace-nowrap"
                     >
                       填入示例 PGN
@@ -2641,8 +2674,11 @@ export function ContentPublishingView({
                 <textarea
                   rows={5}
                   value={pgnImportText}
-                  onChange={(e) => setPgnImportText(e.target.value)}
-                  placeholder="粘贴单个或多个完整 PGN 文本块，重复对局将自动跳过..."
+                  onChange={(e) => {
+                    setPgnImportText(e.target.value);
+                    setPgnPreview(null);
+                  }}
+                  placeholder="粘贴或上传 PGN（支持 ICCS / 中文纵线记谱、变着与评注），重复对局自动跳过..."
                   className="font-mono-num w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] p-3 text-[12px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
                 />
 
@@ -2652,7 +2688,10 @@ export function ContentPublishingView({
                     <select
                       id="pgn-default-category"
                       value={importDefaultCategory}
-                      onChange={(e) => setImportDefaultCategory(e.target.value as PackGameCategory)}
+                      onChange={(e) => {
+                        setImportDefaultCategory(e.target.value as PackGameCategory);
+                        setPgnPreview(null);
+                      }}
                       className="rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 py-1 text-[12px] text-[var(--xq-text-primary)]"
                     >
                       {(Object.keys(PACK_GAME_CATEGORY_LABELS) as PackGameCategory[]).map((cat) => (
@@ -2662,16 +2701,95 @@ export function ContentPublishingView({
                       ))}
                     </select>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleImportPackGames}
-                    disabled={importingPgn}
-                    className="inline-flex min-h-[42px] md:min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-4 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    {importingPgn ? '解析导入中...' : '解析并导入谱包'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handlePreviewPackGames}
+                      disabled={!pgnImportText.trim() || previewingPgn || importingPgn}
+                      className="inline-flex min-h-[42px] md:min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {previewingPgn ? '预检中...' : '预检'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleImportPackGames}
+                      disabled={!pgnImportText.trim() || importingPgn || previewingPgn}
+                      className="inline-flex min-h-[42px] md:min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-4 text-[13px] font-semibold text-[var(--xq-accent-fg)] hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {importingPgn ? '解析导入中...' : '解析并导入谱包'}
+                    </button>
+                  </div>
                 </div>
+
+                {pgnPreview && (
+                  <div className="rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <div className="flex flex-wrap items-center gap-3 font-mono-num">
+                        <span className="text-[var(--xq-text-primary)] font-semibold">
+                          总计 {pgnPreview.total} 局
+                        </span>
+                        <span className="text-emerald-400">
+                          可导入 {pgnPreview.validCount}
+                        </span>
+                        <span className="text-amber-400">
+                          重复跳过 {pgnPreview.duplicateCount}
+                        </span>
+                        <span className={pgnPreview.invalidCount > 0 ? 'text-rose-400' : 'text-[var(--xq-text-muted)]'}>
+                          异常 {pgnPreview.invalidCount}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPgnPreview(null)}
+                        className="text-[11px] text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)]"
+                      >
+                        收起
+                      </button>
+                    </div>
+                    <div className="max-h-48 overflow-y-auto divide-y divide-[var(--xq-border)] rounded border border-[var(--xq-border)]">
+                      {pgnPreview.items.map((item) => (
+                        <div
+                          key={`${item.index}-${item.title}`}
+                          className="flex items-start justify-between gap-2 px-2.5 py-1.5 text-[12px]"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                                #{item.index}
+                              </span>
+                              <span className="font-medium text-[var(--xq-text-primary)] truncate">
+                                {item.title || '未命名棋谱'}
+                              </span>
+                              <span className="text-[11px] text-[var(--xq-text-muted)]">
+                                [{item.category}] · {item.movesCount}手
+                                {item.variationCount > 0 ? ` · ${item.variationCount}变着` : ''}
+                                {item.commentsCount > 0 ? ` · ${item.commentsCount}评注` : ''}
+                              </span>
+                            </div>
+                            {item.error && (
+                              <div className="text-[11px] text-rose-400 mt-0.5 break-all">
+                                {item.error}
+                              </div>
+                            )}
+                          </div>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                              !item.valid
+                                ? 'bg-rose-500/15 text-rose-300'
+                                : item.duplicate
+                                  ? 'bg-amber-500/15 text-amber-300'
+                                  : 'bg-emerald-500/15 text-emerald-300'
+                            }`}
+                          >
+                            {!item.valid ? '异常' : item.duplicate ? '重复跳过' : '可导入'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Games List */}

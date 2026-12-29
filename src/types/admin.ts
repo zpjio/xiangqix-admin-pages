@@ -683,6 +683,31 @@ export interface ImportPackGamesResponse {
   totalGamesCount: number;
 }
 
+export interface PackGamePreviewItem {
+  index: number;
+  title: string;
+  event: string;
+  redPlayer: string;
+  blackPlayer: string;
+  openingTag: string;
+  result: string;
+  category: string;
+  movesCount: number;
+  variationCount: number;
+  commentsCount: number;
+  duplicate: boolean;
+  valid: boolean;
+  error: string | null;
+}
+
+export interface PreviewPackGamesResponse {
+  total: number;
+  validCount: number;
+  duplicateCount: number;
+  invalidCount: number;
+  items: PackGamePreviewItem[];
+}
+
 export type PuzzleCategory = 'tactics' | 'ancient' | 'endgame';
 export type PuzzleDifficulty =
   | 'basic'
