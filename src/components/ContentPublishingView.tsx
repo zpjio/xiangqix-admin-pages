@@ -14,6 +14,7 @@ import {
   Eye,
   FileJson,
   FileUp,
+  Languages,
   Layers,
   Pause,
   Pencil,
@@ -32,24 +33,48 @@ import {
 import { formatDateShort, formatDateTime } from '../lib/format';
 import { parseXiangqiGame } from '../lib/xiangqiPgn';
 import type { AdminApiClient } from '../services/adminApi';
-import type {
-  ContentPack,
-  ContentPackGame,
-  DailyPuzzleOverride,
-  DailyPuzzleResolution,
-  ImportPuzzlePoolInputItem,
-  PackCategory,
-  PackStatus,
-  PackTier,
-  PuzzleCategory,
-  PuzzleDifficulty,
-  PuzzlePoolItem,
-  PuzzleSideToMove,
-  ToastItem,
+import {
+  ALL_LOCALES,
+  type ContentPack,
+  type ContentPackGame,
+  type DailyPuzzleOverride,
+  type DailyPuzzleResolution,
+  type ImportPuzzlePoolInputItem,
+  type LocaleCode,
+  type PackCategory,
+  type PackStatus,
+  type PackTier,
+  type PackTranslationDto,
+  type PuzzleCategory,
+  type PuzzleDifficulty,
+  type PuzzlePoolItem,
+  type PuzzleSideToMove,
+  type PuzzleTranslationDto,
+  type ToastItem,
 } from '../types/admin';
 import { ConfirmDialog } from './ConfirmDialog';
+import {
+  createEmptyLocaleValues,
+  LocaleTabsEditor,
+  type LocaleFieldSpec,
+  type LocaleMetaStatus,
+  type LocaleRecordValue,
+} from './LocaleTabsEditor';
+import { MoveCommentsTranslator } from './MoveCommentsTranslator';
 import { SelectDropdown, type SelectOption } from './SelectDropdown';
 import { XiangqiMiniBoard } from './XiangqiMiniBoard';
+
+const PACK_I18N_FIELDS: LocaleFieldSpec[] = [
+  { key: 'title', label: '谱包标题', placeholder: '如：橘中秘全本精注', requiredInSource: true },
+  { key: 'subtitle', label: '副标题', placeholder: '明代古谱 · 中炮顺炮经典飞刀' },
+  { key: 'description', label: '简要介绍', multiline: true, rows: 2 },
+];
+
+const PUZZLE_I18N_FIELDS: LocaleFieldSpec[] = [
+  { key: 'title', label: '题目名称', placeholder: '如：双车错杀', requiredInSource: true },
+  { key: 'sourceLabel', label: '出处 / 专题标签', placeholder: '如：基础杀法 100 题' },
+  { key: 'hint', label: '解题思路提示', placeholder: '如：先弃车引离底士，再以重炮绝杀。' },
+];
 
 type ContentSubView = 'pool' | 'overrides' | 'packs';
 
@@ -273,6 +298,23 @@ export function ContentPublishingView({
   const [activePack, setActivePack] = useState<ContentPack | null>(null);
   const [packGames, setPackGames] = useState<ContentPackGame[]>([]);
   const [packGamesLoading, setPackGamesLoading] = useState(false);
+
+  // 4-locale modal editors for packs, games, and pool items
+  const [editingPackI18n, setEditingPackI18n] = useState<{
+    pack: ContentPack;
+    values: Record<LocaleCode, LocaleRecordValue>;
+    statuses: Partial<Record<LocaleCode, LocaleMetaStatus>>;
+  } | null>(null);
+  const [savingPackI18n, setSavingPackI18n] = useState(false);
+
+  const [editingPoolI18n, setEditingPoolI18n] = useState<{
+    item: PuzzlePoolItem;
+    values: Record<LocaleCode, LocaleRecordValue>;
+    statuses: Partial<Record<LocaleCode, LocaleMetaStatus>>;
+  } | null>(null);
+  const [savingPoolI18n, setSavingPoolI18n] = useState(false);
+
+  const [translatingGame, setTranslatingGame] = useState<ContentPackGame | null>(null);
   const [pgnImportText, setPgnImportText] = useState('');
   const [importingPgn, setImportingPgn] = useState(false);
 
@@ -783,6 +825,107 @@ export function ContentPublishingView({
         onDataMutated();
       },
     });
+  };
+
+  const openPackI18nModal = (pack: ContentPack) => {
+    const values = createEmptyLocaleValues(PACK_I18N_FIELDS);
+    const statuses: Partial<Record<LocaleCode, LocaleMetaStatus>> = {};
+    for (const loc of ALL_LOCALES) {
+      const tr = pack.translations?.[loc];
+      if (tr) {
+        values[loc] = {
+          title: tr.title || '',
+          subtitle: tr.subtitle || '',
+          description: tr.description || '',
+        };
+        statuses[loc] = { status: tr.status, isStale: tr.isStale };
+      } else if (loc === 'zh-CN') {
+        values[loc] = {
+          title: pack.title || '',
+          subtitle: pack.subtitle || '',
+          description: pack.description || '',
+        };
+      }
+    }
+    setEditingPackI18n({ pack, values, statuses });
+  };
+
+  const handleSavePackI18n = async () => {
+    if (!editingPackI18n || savingPackI18n) return;
+    const translations: Record<string, PackTranslationDto> = {};
+    for (const loc of ALL_LOCALES) {
+      const rec = editingPackI18n.values[loc];
+      if (!rec?.title?.trim()) continue;
+      translations[loc] = {
+        title: rec.title.trim(),
+        subtitle: (rec.subtitle || '').trim(),
+        description: (rec.description || '').trim(),
+        tags: editingPackI18n.pack.translations?.[loc]?.tags || editingPackI18n.pack.tags || [],
+        status: loc === 'zh-CN' ? 'verified' : 'reviewed',
+      };
+    }
+    setSavingPackI18n(true);
+    try {
+      await api.updateContentPack(editingPackI18n.pack.id, { translations });
+      onNotify(`已保存谱包「${editingPackI18n.pack.title}」四语言文案`, 'success');
+      setEditingPackI18n(null);
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '保存谱包多语言失败', 'error');
+    } finally {
+      setSavingPackI18n(false);
+    }
+  };
+
+  const openPoolI18nModal = (item: PuzzlePoolItem) => {
+    const values = createEmptyLocaleValues(PUZZLE_I18N_FIELDS);
+    const statuses: Partial<Record<LocaleCode, LocaleMetaStatus>> = {};
+    for (const loc of ALL_LOCALES) {
+      const tr = item.translations?.[loc];
+      if (tr) {
+        values[loc] = {
+          title: tr.title || '',
+          hint: tr.hint || '',
+          sourceLabel: tr.sourceLabel || '',
+        };
+        statuses[loc] = { status: tr.status, isStale: tr.isStale };
+      } else if (loc === 'zh-CN') {
+        values[loc] = {
+          title: item.title || '',
+          hint: item.hint || '',
+          sourceLabel: item.sourceLabel || '',
+        };
+      }
+    }
+    setEditingPoolI18n({ item, values, statuses });
+  };
+
+  const handleSavePoolI18n = async () => {
+    if (!editingPoolI18n || savingPoolI18n) return;
+    const translations: Record<string, PuzzleTranslationDto> = {};
+    for (const loc of ALL_LOCALES) {
+      const rec = editingPoolI18n.values[loc];
+      if (!rec?.title?.trim()) continue;
+      translations[loc] = {
+        title: rec.title.trim(),
+        hint: (rec.hint || '').trim(),
+        sourceLabel: (rec.sourceLabel || '').trim(),
+        status: loc === 'zh-CN' ? 'verified' : 'reviewed',
+      };
+    }
+    setSavingPoolI18n(true);
+    try {
+      await api.updatePuzzlePoolItem(editingPoolI18n.item.id, { translations });
+      onNotify(`已保存残局「${editingPoolI18n.item.title}」四语言文案`, 'success');
+      setEditingPoolI18n(null);
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '保存残局多语言失败', 'error');
+    } finally {
+      setSavingPoolI18n(false);
+    }
   };
 
   // --- Pack games drawer handlers ---
@@ -1347,6 +1490,14 @@ export function ContentPublishingView({
                               >
                                 <Eye className="h-3.5 w-3.5" />
                                 推演
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openPoolI18nModal(item)}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] transition-colors whitespace-nowrap"
+                              >
+                                <Languages className="h-3.5 w-3.5" />
+                                多语言
                               </button>
                               <button
                                 type="button"
@@ -2126,6 +2277,14 @@ export function ContentPublishingView({
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
+                                onClick={() => openPackI18nModal(pack)}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] transition-colors whitespace-nowrap"
+                              >
+                                <Languages className="h-3.5 w-3.5" />
+                                多语言
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => openPackDrawer(pack)}
                                 className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] transition-colors whitespace-nowrap"
                               >
@@ -2368,6 +2527,14 @@ export function ContentPublishingView({
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
+                            onClick={() => setTranslatingGame(game)}
+                            className="inline-flex min-h-[40px] md:min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 text-[12px] font-medium text-[var(--xq-accent)] hover:border-[var(--xq-accent)] whitespace-nowrap"
+                          >
+                            <Languages className="h-3.5 w-3.5" />
+                            译文/注释
+                          </button>
+                          <button
+                            type="button"
                             onClick={() =>
                               setBoardPreview({
                                 title: game.title,
@@ -2585,6 +2752,144 @@ export function ContentPublishingView({
             </form>
           </div>
         </div>
+      )}
+
+      {/* ==================== PACK I18N MODAL ==================== */}
+      {editingPackI18n && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !savingPackI18n) setEditingPackI18n(null);
+          }}
+        >
+          <div className="w-full max-w-2xl rounded-2xl border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-3">
+              <h3 className="text-sm font-semibold text-[var(--xq-text-primary)]">
+                谱包四语言文案 · {editingPackI18n.pack.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => !savingPackI18n && setEditingPackI18n(null)}
+                className="p-1 text-[var(--xq-text-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <LocaleTabsEditor
+              fields={PACK_I18N_FIELDS}
+              values={editingPackI18n.values}
+              statuses={editingPackI18n.statuses}
+              onChange={(values) =>
+                setEditingPackI18n((prev) => (prev ? { ...prev, values } : null))
+              }
+              api={api}
+              entityType="content_pack"
+              entityId={editingPackI18n.pack.id}
+              onNotify={onNotify}
+              onAfterRemoteAction={async () => {
+                await loadAll();
+                setEditingPackI18n(null);
+              }}
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingPackI18n}
+                onClick={() => setEditingPackI18n(null)}
+                className="rounded-lg border border-[var(--xq-border)] px-3.5 py-2 text-xs text-[var(--xq-text-secondary)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={savingPackI18n}
+                onClick={() => void handleSavePackI18n()}
+                className="rounded-lg bg-[var(--xq-accent-bg)] px-4 py-2 text-xs font-semibold text-[var(--xq-accent-fg)]"
+              >
+                {savingPackI18n ? '保存中…' : '保存四语言'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== POOL ITEM I18N MODAL ==================== */}
+      {editingPoolI18n && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !savingPoolI18n) setEditingPoolI18n(null);
+          }}
+        >
+          <div className="w-full max-w-2xl rounded-2xl border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-3">
+              <h3 className="text-sm font-semibold text-[var(--xq-text-primary)]">
+                残局题四语言文案 · {editingPoolI18n.item.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => !savingPoolI18n && setEditingPoolI18n(null)}
+                className="p-1 text-[var(--xq-text-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <LocaleTabsEditor
+              fields={PUZZLE_I18N_FIELDS}
+              values={editingPoolI18n.values}
+              statuses={editingPoolI18n.statuses}
+              onChange={(values) =>
+                setEditingPoolI18n((prev) => (prev ? { ...prev, values } : null))
+              }
+              api={api}
+              entityType="puzzle_pool"
+              entityId={editingPoolI18n.item.id}
+              onNotify={onNotify}
+              onAfterRemoteAction={async () => {
+                await loadAll();
+                setEditingPoolI18n(null);
+              }}
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingPoolI18n}
+                onClick={() => setEditingPoolI18n(null)}
+                className="rounded-lg border border-[var(--xq-border)] px-3.5 py-2 text-xs text-[var(--xq-text-secondary)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={savingPoolI18n}
+                onClick={() => void handleSavePoolI18n()}
+                className="rounded-lg bg-[var(--xq-accent-bg)] px-4 py-2 text-xs font-semibold text-[var(--xq-accent-fg)]"
+              >
+                {savingPoolI18n ? '保存中…' : '保存四语言'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MOVE COMMENTS TRANSLATOR MODAL ==================== */}
+      {activePack && translatingGame && (
+        <MoveCommentsTranslator
+          api={api}
+          packId={activePack.id}
+          packTitle={activePack.title}
+          game={translatingGame}
+          onClose={() => setTranslatingGame(null)}
+          onSaved={async () => {
+            const gamesRes = await api.getPackGames(activePack.id);
+            setPackGames(gamesRes.games);
+            const updated = gamesRes.games.find((g) => g.id === translatingGame.id) || null;
+            setTranslatingGame(updated);
+            await loadAll();
+            onDataMutated();
+          }}
+          onNotify={onNotify}
+        />
       )}
 
       {/* ==================== CONFIRMATION DIALOG ==================== */}

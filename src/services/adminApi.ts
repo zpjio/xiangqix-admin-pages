@@ -27,11 +27,15 @@ import type {
   DownloadCategory,
   DownloadChannel,
   DownloadStats,
+  GameTranslationDto,
   GenerateCodesPayload,
   GenerateCodesResponse,
+  I18nCoverageResponse,
+  I18nEntityType,
   ImportPackGamesResponse,
   ImportPuzzlePoolInputItem,
   ImportPuzzlePoolResponse,
+  LocaleCode,
   OverviewResponse,
   PackStatus,
   PlanCode,
@@ -45,8 +49,13 @@ import type {
   SyncEntityType,
   SyncRecordDetail,
   SyncRecordSummary,
+  TranslationJobDto,
+  TranslationStatus,
+  TriggerTranslateRequest,
+  TriggerTranslateResponse,
   UpdateBillingSkuPayload,
   UpdateDownloadChannelPayload,
+  UpdatePuzzlePoolPayload,
   TrainingPuzzleItem,
   UpsertDailyPuzzlePayload,
   UpsertTrainingPuzzleInput,
@@ -128,11 +137,26 @@ export interface AdminApiClient {
     packId: string,
     payload: { pgnText: string; defaultTags?: string[] },
   ): Promise<ImportPackGamesResponse>;
+  upsertPackGameI18n(
+    packId: string,
+    gameId: string,
+    locale: LocaleCode,
+    payload: GameTranslationDto,
+  ): Promise<{ ok: boolean; gameId: string; locale: string; status: string }>;
   deletePackGame(packId: string, gameId: string): Promise<void>;
   getPuzzlePool(): Promise<{ puzzles: PuzzlePoolItem[]; enabledCount: number; totalCount: number }>;
   importPuzzlePool(puzzles: ImportPuzzlePoolInputItem[]): Promise<ImportPuzzlePoolResponse>;
-  updatePuzzlePoolItem(id: string, payload: { enabled: boolean }): Promise<void>;
+  updatePuzzlePoolItem(id: string, payload: UpdatePuzzlePoolPayload): Promise<void>;
   deletePuzzlePoolItem(id: string): Promise<void>;
+  getI18nCoverage(): Promise<I18nCoverageResponse>;
+  triggerI18nTranslate(req: TriggerTranslateRequest): Promise<TriggerTranslateResponse>;
+  getI18nJobs(limit?: number, entityType?: string): Promise<{ jobs: TranslationJobDto[] }>;
+  updateI18nStatus(
+    entityType: I18nEntityType | string,
+    entityId: string,
+    locale: LocaleCode,
+    status: TranslationStatus,
+  ): Promise<{ ok: boolean }>;
   getDailyPuzzles(): Promise<{ puzzles: DailyPuzzleOverride[] }>;
   upsertDailyPuzzle(payload: UpsertDailyPuzzlePayload): Promise<{ puzzle: DailyPuzzleOverride }>;
   deleteDailyPuzzle(id: string): Promise<void>;
@@ -556,11 +580,58 @@ export class LiveAdminApiClient implements AdminApiClient {
     });
   }
 
-  async updatePuzzlePoolItem(id: string, payload: { enabled: boolean }) {
+  async updatePuzzlePoolItem(id: string, payload: UpdatePuzzlePoolPayload) {
     await this.request(`/v1/admin/content/puzzle-pool/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
+  }
+
+  upsertPackGameI18n(
+    packId: string,
+    gameId: string,
+    locale: LocaleCode,
+    payload: GameTranslationDto,
+  ) {
+    return this.request<{ ok: boolean; gameId: string; locale: string; status: string }>(
+      `/v1/admin/content/packs/${encodeURIComponent(packId)}/games/${encodeURIComponent(gameId)}/i18n/${encodeURIComponent(locale)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
+  getI18nCoverage() {
+    return this.request<I18nCoverageResponse>('/v1/admin/i18n/coverage');
+  }
+
+  triggerI18nTranslate(req: TriggerTranslateRequest) {
+    return this.request<TriggerTranslateResponse>('/v1/admin/i18n/translate', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  }
+
+  getI18nJobs(limit = 50, entityType?: string) {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (entityType && entityType !== 'all') qs.set('entity_type', entityType);
+    return this.request<{ jobs: TranslationJobDto[] }>(`/v1/admin/i18n/jobs?${qs.toString()}`);
+  }
+
+  updateI18nStatus(
+    entityType: I18nEntityType | string,
+    entityId: string,
+    locale: LocaleCode,
+    status: TranslationStatus,
+  ) {
+    return this.request<{ ok: boolean }>(
+      `/v1/admin/i18n/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}/${encodeURIComponent(locale)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      },
+    );
   }
 
   async deletePuzzlePoolItem(id: string) {

@@ -1,5 +1,144 @@
 export type ThemeMode = 'dark' | 'light';
-export type AdminTab = 'overview' | 'users' | 'orders' | 'commercialization' | 'ai' | 'vision' | 'messages' | 'codes' | 'sync' | 'content' | 'downloads' | 'audit';
+export type AdminTab =
+  | 'overview'
+  | 'users'
+  | 'orders'
+  | 'commercialization'
+  | 'ai'
+  | 'vision'
+  | 'messages'
+  | 'codes'
+  | 'sync'
+  | 'content'
+  | 'i18n'
+  | 'downloads'
+  | 'audit';
+
+export type LocaleCode = 'zh-CN' | 'zh-TW' | 'en' | 'vi';
+export type TranslationStatus = 'draft' | 'machine' | 'reviewed' | 'verified';
+export type I18nEntityType =
+  | 'content_pack'
+  | 'content_pack_game'
+  | 'training_puzzle'
+  | 'daily_puzzle'
+  | 'puzzle_pool'
+  | 'inbox_campaign';
+
+export const ALL_LOCALES: LocaleCode[] = ['zh-CN', 'zh-TW', 'en', 'vi'];
+export const TARGET_LOCALES: LocaleCode[] = ['zh-TW', 'en', 'vi'];
+
+export interface CanonicalMoveNode {
+  id: string;
+  uci?: string | null;
+  nags?: string[];
+  evalCp?: number | null;
+  shapes?: string[];
+  children: string[];
+}
+
+export interface CanonicalMoveTree {
+  rootId: string;
+  nodes: Record<string, CanonicalMoveNode>;
+}
+
+export interface PackTranslationDto {
+  title: string;
+  subtitle: string;
+  description: string;
+  tags: string[];
+  status?: TranslationStatus | string | null;
+  isStale?: boolean | null;
+}
+
+export interface GameTranslationDto {
+  title: string;
+  redPlayer: string;
+  blackPlayer: string;
+  event: string;
+  openingTag: string;
+  tags: string[];
+  notes: string;
+  comments: Record<string, string>;
+  status?: TranslationStatus | string | null;
+  isStale?: boolean | null;
+}
+
+export interface PuzzleTranslationDto {
+  title: string;
+  hint: string;
+  sourceLabel: string;
+  status?: TranslationStatus | string | null;
+  isStale?: boolean | null;
+}
+
+export interface SkuTranslationDto {
+  name: string;
+  description: string;
+  badge: string | null;
+}
+
+export interface MessageTranslationDto {
+  title: string;
+  body: string;
+  actionLabel?: string | null;
+  status?: TranslationStatus | string | null;
+  isStale?: boolean | null;
+}
+
+export interface LocaleCoverageCell {
+  locale: LocaleCode;
+  translated: number;
+  verified: number;
+  machine: number;
+  stale: number;
+  missing: number;
+}
+
+export interface EntityCoverageRow {
+  entityType: I18nEntityType | string;
+  total: number;
+  locales: LocaleCoverageCell[];
+}
+
+export interface I18nCoverageResponse {
+  entities: EntityCoverageRow[];
+}
+
+export interface TriggerTranslateRequest {
+  entityType: I18nEntityType | string;
+  entityId?: string;
+  targetLocales?: LocaleCode[];
+  force?: boolean;
+  limit?: number;
+}
+
+export interface TriggerTranslateResultItem {
+  entityId: string;
+  locale: LocaleCode;
+  status: string;
+  error?: string;
+}
+
+export interface TriggerTranslateResponse {
+  entityType: string;
+  attempted: number;
+  succeeded: number;
+  failed: number;
+  results: TriggerTranslateResultItem[];
+}
+
+export interface TranslationJobDto {
+  id: string;
+  entityType: string;
+  entityId: string;
+  targetLocale: LocaleCode | string;
+  status: string;
+  providerId?: string | null;
+  modelName?: string | null;
+  errorMessage?: string | null;
+  createdAt: number;
+  finishedAt?: number | null;
+}
 
 export type DownloadPlatform = 'macos' | 'windows' | 'linux' | 'other';
 export type DownloadSource = 'website' | 'desktop' | 'cdn' | 'other';
@@ -128,6 +267,7 @@ export interface AdminBillingSku {
   active: boolean;
   includesLinkAutoPlay: boolean;
   updatedAt: number;
+  translations?: Record<string, SkuTranslationDto>;
 }
 
 export interface AdminMessageCampaign {
@@ -145,6 +285,7 @@ export interface AdminMessageCampaign {
   publishedAt: number;
   expiresAt?: number | null;
   createdAt: number;
+  translations?: Record<string, MessageTranslationDto>;
 }
 
 export interface AdminDirectMessageRecord {
@@ -178,6 +319,7 @@ export interface AdminBroadcastPayload {
   actionLabel?: string;
   actionTarget?: string;
   expiresInDays?: number;
+  translations?: Record<string, MessageTranslationDto>;
 }
 
 export interface AdminDirectMessagePayload {
@@ -189,6 +331,7 @@ export interface AdminDirectMessagePayload {
   actionType?: 'none' | 'open_upgrade' | 'open_url' | 'open_sync';
   actionLabel?: string;
   actionTarget?: string;
+  translations?: Record<string, MessageTranslationDto>;
 }
 
 export interface CreateBillingSkuPayload {
@@ -203,6 +346,7 @@ export interface CreateBillingSkuPayload {
   recommended: boolean;
   sortOrder: number;
   active: boolean;
+  translations?: Record<string, SkuTranslationDto>;
 }
 
 export interface UpdateBillingSkuPayload {
@@ -216,6 +360,7 @@ export interface UpdateBillingSkuPayload {
   recommended?: boolean;
   sortOrder?: number;
   active?: boolean;
+  translations?: Record<string, SkuTranslationDto>;
 }
 
 export interface OverviewResponse {
@@ -481,12 +626,14 @@ export interface ContentPack {
   publishedAt: number | null;
   updatedAt: number;
   createdAt: number;
+  translations?: Record<string, PackTranslationDto>;
 }
 
 export interface ContentPackGame {
   id: string;
   packId: string;
   sortOrder: number;
+  category?: string;
   title: string;
   redPlayer: string;
   blackPlayer: string;
@@ -495,7 +642,11 @@ export interface ContentPackGame {
   result: string;
   fingerprint: string;
   pgnText: string;
+  tree?: CanonicalMoveTree;
+  tags?: string[];
+  notes?: string;
   createdAt: number;
+  translations?: Record<string, GameTranslationDto>;
 }
 
 export interface CreateContentPackPayload {
@@ -507,6 +658,7 @@ export interface CreateContentPackPayload {
   tier: PackTier;
   status?: PackStatus;
   tags?: string[];
+  translations?: Record<string, PackTranslationDto>;
 }
 
 export interface UpdateContentPackPayload {
@@ -517,6 +669,7 @@ export interface UpdateContentPackPayload {
   tier?: PackTier;
   status?: PackStatus;
   tags?: string[];
+  translations?: Record<string, PackTranslationDto>;
 }
 
 export interface ImportPackGamesResponse {
@@ -526,7 +679,15 @@ export interface ImportPackGamesResponse {
 }
 
 export type PuzzleCategory = 'tactics' | 'ancient' | 'endgame';
-export type PuzzleDifficulty = '基础' | '进阶' | '高难' | '宗师';
+export type PuzzleDifficulty =
+  | 'basic'
+  | 'intermediate'
+  | 'hard'
+  | 'master'
+  | '基础'
+  | '进阶'
+  | '高难'
+  | '宗师';
 export type PuzzleSideToMove = 'red' | 'black';
 
 export interface PuzzlePoolItem {
@@ -543,6 +704,18 @@ export interface PuzzlePoolItem {
   enabled: boolean;
   fingerprint: string;
   createdAt: number;
+  translations?: Record<string, PuzzleTranslationDto>;
+}
+
+export interface UpdatePuzzlePoolPayload {
+  enabled?: boolean;
+  title?: string;
+  category?: PuzzleCategory;
+  difficulty?: PuzzleDifficulty;
+  stars?: number;
+  hint?: string;
+  sourceLabel?: string;
+  translations?: Record<string, PuzzleTranslationDto>;
 }
 
 export interface ImportPuzzlePoolInputItem {
@@ -579,6 +752,7 @@ export interface DailyPuzzleOverride {
   solutionIccs: string[];
   hint: string;
   updatedAt: number;
+  translations?: Record<string, PuzzleTranslationDto>;
 }
 
 export interface UpsertDailyPuzzlePayload {
@@ -593,6 +767,7 @@ export interface UpsertDailyPuzzlePayload {
   sideToMove: PuzzleSideToMove;
   solutionIccs: string[];
   hint: string;
+  translations?: Record<string, PuzzleTranslationDto>;
 }
 
 export interface DailyPuzzleResolution {

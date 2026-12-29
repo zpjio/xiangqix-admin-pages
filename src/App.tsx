@@ -6,6 +6,7 @@ import { BillingOrdersView } from './components/BillingOrdersView';
 import { CommercializationConfigPanel } from './components/CommercializationConfigPanel';
 import { ContentHubView } from './components/ContentHubView';
 import { DownloadStatsView } from './components/DownloadStatsView';
+import { I18nDashboardView } from './components/I18nDashboardView';
 import { LoginGate } from './components/LoginGate';
 import { MessagesAdminView } from './components/MessagesAdminView';
 import { OverviewView, type OverviewNavContext } from './components/OverviewView';
@@ -408,6 +409,14 @@ export default function App() {
             refreshSignal={refreshSignal}
             onNotify={pushToast}
             onDataMutated={handleDataMutated}
+          />
+        )}
+
+        {activeTab === 'i18n' && (
+          <I18nDashboardView
+            api={api}
+            refreshSignal={refreshSignal}
+            onNotify={pushToast}
           />
         )}
 

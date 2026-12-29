@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   KeyRound,
+  Languages,
   LogOut,
   Menu,
   Moon,
@@ -66,6 +67,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'downloads', label: '下载统计', shortLabel: '下载', icon: Download },
       { id: 'content', label: '内容与谱包发布', shortLabel: '内容', icon: BookOpen },
+      { id: 'i18n', label: '多语言翻译', shortLabel: '多语言', icon: Languages },
       { id: 'messages', label: '消息推送', shortLabel: '消息', icon: BellRing },
     ],
   },
