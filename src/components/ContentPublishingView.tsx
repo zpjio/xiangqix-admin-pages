@@ -34,6 +34,7 @@ import { formatDateShort, formatDateTime } from '../lib/format';
 import { parseXiangqiGame } from '../lib/xiangqiPgn';
 import type { AdminApiClient } from '../services/adminApi';
 import {
+  generatePackSlug,
   PACK_GAME_CATEGORY_LABELS,
   type PackGameCategory,
 } from '../lib/i18nHelpers';
@@ -74,9 +75,7 @@ import { SelectDropdown, type SelectOption } from './SelectDropdown';
 import { XiangqiMiniBoard } from './XiangqiMiniBoard';
 
 const PACK_I18N_FIELDS: LocaleFieldSpec[] = [
-  { key: 'title', label: '谱包标题', placeholder: '如：橘中秘全本精注', requiredInSource: true },
-  { key: 'subtitle', label: '副标题', placeholder: '明代古谱 · 中炮顺炮经典飞刀' },
-  { key: 'description', label: '简要介绍', multiline: true, rows: 2 },
+  { key: 'title', label: '谱包名称', placeholder: '如：橘中秘全本精注', requiredInSource: true },
 ];
 
 const PUZZLE_I18N_FIELDS: LocaleFieldSpec[] = [
@@ -289,12 +288,9 @@ export function ContentPublishingView({
   const [packQuery, setPackQuery] = useState('');
   const [packTierFilter, setPackTierFilter] = useState<'all' | PackTier>('all');
   const [showPackCreator, setShowPackCreator] = useState(false);
-  const [packSlug, setPackSlug] = useState('');
   const [packTitle, setPackTitle] = useState('');
-  const [packSubtitle, setPackSubtitle] = useState('');
   const [packCategory, setPackCategory] = useState<PackCategory>('modern');
   const [packTier, setPackTier] = useState<PackTier>('free');
-  const [packDescription, setPackDescription] = useState('');
   const [creatingPack, setCreatingPack] = useState(false);
 
   // Pool pagination (50 per page)
@@ -304,11 +300,8 @@ export function ContentPublishingView({
   // Edit pack metadata modal
   const [editingPack, setEditingPack] = useState<ContentPack | null>(null);
   const [editPackTitle, setEditPackTitle] = useState('');
-  const [editPackSubtitle, setEditPackSubtitle] = useState('');
-  const [editPackDescription, setEditPackDescription] = useState('');
   const [editPackCategory, setEditPackCategory] = useState<PackCategory>('modern');
   const [editPackTier, setEditPackTier] = useState<PackTier>('free');
-  const [editPackTags, setEditPackTags] = useState('');
   const [savingPackEdit, setSavingPackEdit] = useState(false);
 
   // Pack games drawer
@@ -734,25 +727,21 @@ export function ContentPublishingView({
   // --- Content pack handlers ---
   const handleCreatePack = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!packSlug.trim() || !packTitle.trim()) {
-      onNotify('请填写谱包唯一标识 (slug) 与名称', 'warning');
+    if (!packTitle.trim()) {
+      onNotify('请填写谱包名称', 'warning');
       return;
     }
     setCreatingPack(true);
     try {
+      const slug = generatePackSlug(packCategory);
       const { pack } = await api.createContentPack({
-        slug: packSlug.trim(),
+        slug,
         title: packTitle.trim(),
-        subtitle: packSubtitle.trim(),
-        description: packDescription.trim(),
         category: packCategory,
         tier: packTier,
       });
       onNotify(`已创建草稿谱包「${pack.title}」，可立即导入 PGN 棋谱`, 'success');
-      setPackSlug('');
       setPackTitle('');
-      setPackSubtitle('');
-      setPackDescription('');
       setShowPackCreator(false);
       await loadAll();
       onDataMutated();
@@ -766,11 +755,8 @@ export function ContentPublishingView({
   const openEditPackModal = (pack: ContentPack) => {
     setEditingPack(pack);
     setEditPackTitle(pack.title);
-    setEditPackSubtitle(pack.subtitle || '');
-    setEditPackDescription(pack.description || '');
     setEditPackCategory(pack.category);
     setEditPackTier(pack.tier);
-    setEditPackTags((pack.tags || []).join(', '));
   };
 
   const handleSavePackEdit = async (e: React.FormEvent) => {
@@ -780,19 +766,12 @@ export function ContentPublishingView({
       onNotify('谱包名称不能为空', 'warning');
       return;
     }
-    const tags = editPackTags
-      .split(/[,，\n]/)
-      .map((t) => t.trim())
-      .filter(Boolean);
     setSavingPackEdit(true);
     try {
       const { pack: updated } = await api.updateContentPack(editingPack.id, {
         title: editPackTitle.trim(),
-        subtitle: editPackSubtitle.trim(),
-        description: editPackDescription.trim(),
         category: editPackCategory,
         tier: editPackTier,
-        tags,
       });
       if (activePack?.id === updated.id) {
         setActivePack(updated);
@@ -855,18 +834,10 @@ export function ContentPublishingView({
     for (const loc of ALL_LOCALES) {
       const tr = pack.translations?.[loc];
       if (tr) {
-        values[loc] = {
-          title: tr.title || '',
-          subtitle: tr.subtitle || '',
-          description: tr.description || '',
-        };
+        values[loc] = { title: tr.title || '' };
         statuses[loc] = { status: tr.status, isStale: tr.isStale, updatedAt: tr.updatedAt };
       } else if (loc === 'zh-CN') {
-        values[loc] = {
-          title: pack.title || '',
-          subtitle: pack.subtitle || '',
-          description: pack.description || '',
-        };
+        values[loc] = { title: pack.title || '' };
       }
     }
     setEditingPackI18n({ pack, values, statuses });
@@ -887,18 +858,10 @@ export function ContentPublishingView({
       for (const loc of ALL_LOCALES) {
         const tr = latest.translations?.[loc];
         if (tr) {
-          values[loc] = {
-            title: tr.title || '',
-            subtitle: tr.subtitle || '',
-            description: tr.description || '',
-          };
+          values[loc] = { title: tr.title || '' };
           statuses[loc] = { status: tr.status, isStale: tr.isStale, updatedAt: tr.updatedAt };
         } else if (loc === 'zh-CN') {
-          values[loc] = {
-            title: latest.title || '',
-            subtitle: latest.subtitle || '',
-            description: latest.description || '',
-          };
+          values[loc] = { title: latest.title || '' };
         }
       }
       setEditingPackI18n({ pack: latest, values, statuses });
@@ -953,8 +916,8 @@ export function ContentPublishingView({
       if (!rec?.title?.trim()) continue;
       translations[loc] = {
         title: rec.title.trim(),
-        subtitle: (rec.subtitle || '').trim(),
-        description: (rec.description || '').trim(),
+        subtitle: editingPackI18n.pack.translations?.[loc]?.subtitle || '',
+        description: editingPackI18n.pack.translations?.[loc]?.description || '',
         tags: editingPackI18n.pack.translations?.[loc]?.tags || editingPackI18n.pack.tags || [],
         status: loc === 'zh-CN' ? 'verified' : 'reviewed',
       };
@@ -2211,7 +2174,7 @@ export function ContentPublishingView({
                   type="text"
                   value={packQuery}
                   onChange={(e) => setPackQuery(e.target.value)}
-                  placeholder="搜索谱包名称、slug、副标题..."
+                  placeholder="搜索谱包名称或标识..."
                   className="min-h-[42px] md:min-h-[36px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] pl-9 pr-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
                 />
               </div>
@@ -2268,37 +2231,20 @@ export function ContentPublishingView({
               onSubmit={handleCreatePack}
               className="border-b border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]/70 px-4 py-4 sm:px-5 space-y-3.5"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div>
-                  <label
-                    htmlFor="pack-slug"
-                    className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1"
-                  >
-                    唯一标识 (slug)
-                  </label>
-                  <input
-                    id="pack-slug"
-                    type="text"
-                    value={packSlug}
-                    onChange={(e) => setPackSlug(e.target.value)}
-                    placeholder="如：juzhongmi-vol1"
-                    required
-                    className="font-mono-num min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 text-[13px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
-                  />
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div>
                   <label
                     htmlFor="pack-title"
                     className="block text-[12px] font-medium text-[var(--xq-text-secondary)] mb-1"
                   >
-                    谱包标题
+                    谱包名称
                   </label>
                   <input
                     id="pack-title"
                     type="text"
                     value={packTitle}
                     onChange={(e) => setPackTitle(e.target.value)}
-                    placeholder="如：橘中秘全本精注"
+                    placeholder="如：橘中秘全本精注、2025 象甲名局"
                     required
                     className="min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 text-[13px] text-[var(--xq-text-primary)] focus:border-[var(--xq-accent)] focus:outline-none"
                   />
@@ -2325,23 +2271,6 @@ export function ContentPublishingView({
                     ariaLabel="选择谱包访问权限"
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  value={packSubtitle}
-                  onChange={(e) => setPackSubtitle(e.target.value)}
-                  placeholder="副标题（选填，如：明代古谱 · 中炮顺炮经典飞刀）"
-                  className="min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={packDescription}
-                  onChange={(e) => setPackDescription(e.target.value)}
-                  placeholder="简要介绍（选填）"
-                  className="min-h-[42px] md:min-h-[38px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
-                />
               </div>
 
               <div className="flex justify-end gap-2">
@@ -2404,7 +2333,6 @@ export function ContentPublishingView({
                             </div>
                             <div className="font-mono-num text-[12px] text-[var(--xq-text-muted)] truncate mt-0.5">
                               {pack.slug}
-                              {pack.subtitle ? ` · ${pack.subtitle}` : ''}
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-1">
                               {TARGET_LOCALES.map((loc) => {
@@ -3037,19 +2965,6 @@ export function ContentPublishingView({
                 />
               </div>
 
-              <div>
-                <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
-                  副标题
-                </label>
-                <input
-                  type="text"
-                  value={editPackSubtitle}
-                  onChange={(e) => setEditPackSubtitle(e.target.value)}
-                  placeholder="例如：明代经典中炮杀法集锦"
-                  className="min-h-[40px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
-                />
-              </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
@@ -3073,32 +2988,6 @@ export function ContentPublishingView({
                     ariaLabel="谱包权限"
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
-                  标签（逗号分隔）
-                </label>
-                <input
-                  type="text"
-                  value={editPackTags}
-                  onChange={(e) => setEditPackTags(e.target.value)}
-                  placeholder="例如：古谱, 杀法, 中炮"
-                  className="min-h-[40px] w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[12px] font-medium text-[var(--xq-text-secondary)]">
-                  简介说明
-                </label>
-                <textarea
-                  rows={3}
-                  value={editPackDescription}
-                  onChange={(e) => setEditPackDescription(e.target.value)}
-                  placeholder="简要介绍本谱包的适用水平与亮点..."
-                  className="w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] p-3 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
-                />
               </div>
 
               <div className="flex justify-end gap-2 pt-2">

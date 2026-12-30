@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   failedSlotKey,
+  generatePackSlug,
   groupFailedSlotsByLocale,
   PACK_GAME_CATEGORY_LABELS,
 } from './i18nHelpers';
@@ -46,4 +47,10 @@ test('getTranslationBadge uses AI已译 for machine status instead of 初翻', (
   assert.equal(getTranslationBadge('en', true, { status: 'reviewed' }).label, '已复核');
   assert.equal(getTranslationBadge('en', true, { status: 'verified' }).label, '已审定');
   assert.equal(getTranslationBadge('en', true, { status: 'verified', isStale: true }).label, '已过期');
+});
+
+test('generatePackSlug produces server-valid slug with category and date', () => {
+  const slug = generatePackSlug('ancient', new Date('2026-12-30T04:00:00Z'), () => 0.1);
+  assert.match(slug, /^[a-z][a-z0-9_-]{1,63}$/);
+  assert.ok(slug.startsWith('ancient-20261230-'));
 });

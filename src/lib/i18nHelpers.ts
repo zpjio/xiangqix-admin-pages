@@ -9,6 +9,27 @@ export const PACK_GAME_CATEGORY_LABELS: Record<PackGameCategory, string> = {
   endgame: '经典残局',
 };
 
+const SLUG_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+/**
+ * Auto-generates a backend-compatible content pack slug (`[a-z0-9_-]{2,64}`)
+ * so ops users do not need to invent slugs manually when creating a pack.
+ */
+export function generatePackSlug(
+  category: PackGameCategory,
+  now: Date = new Date(),
+  rand: () => number = Math.random,
+): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const datePart = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    const idx = Math.floor(rand() * SLUG_ALPHABET.length) % SLUG_ALPHABET.length;
+    suffix += SLUG_ALPHABET[idx];
+  }
+  return `${category}-${datePart}-${suffix}`;
+}
+
 export function failedSlotKey(entityId: string, locale: LocaleCode | string): string {
   return `${entityId}::${locale}`;
 }
