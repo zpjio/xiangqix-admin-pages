@@ -872,7 +872,7 @@ export interface BatchSummary {
   expiresAt: number | null;
 }
 
-export type TrainingPuzzleKind = 'tactic' | 'endgame' | 'blindfold' | 'anti_trap' | 'daily';
+export type TrainingPuzzleKind = 'tactic' | 'endgame' | 'blindfold' | 'anti_trap' | 'daily' | 'gauntlet';
 
 export type DifficultyCode = 'basic' | 'intermediate' | 'hard' | 'master';
 
