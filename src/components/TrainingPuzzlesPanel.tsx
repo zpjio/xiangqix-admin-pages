@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Cpu,
   Download,
   Eye,
   FileJson,
@@ -44,7 +45,20 @@ import {
   type LocaleMetaStatus,
   type LocaleRecordValue,
 } from './LocaleTabsEditor';
+import {
+  BATCH_AUDIT_BUDGET,
+  SINGLE_AUDIT_BUDGET,
+  SMALL_BATCH_AUTO_AUDIT_LIMIT,
+  wasmAuditClient,
+  type PuzzleAuditReport,
+} from '../lib/wasmEngineAudit';
 import { ResponsiveDrawer } from './ResponsiveDrawer';
+import {
+  BatchAuditSummaryBox,
+  SinglePuzzleAuditCard,
+  WasmAuditBar,
+  useWasmEngineStatus,
+} from './WasmAuditBar';
 import { XiangqiMiniBoard } from './XiangqiMiniBoard';
 
 interface TrainingPuzzlesPanelProps {
@@ -405,6 +419,24 @@ export function TrainingPuzzlesPanel({
   const [previewResult, setPreviewResult] = useState<BatchPreviewTrainingPuzzlesResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Browser WASM deep quality audit (MultiPV=2)
+  const wasmStatus = useWasmEngineStatus();
+  const [autoAuditSmallBatch, setAutoAuditSmallBatch] = useState(true);
+  const [batchAuditing, setBatchAuditing] = useState(false);
+  const [batchAuditDone, setBatchAuditDone] = useState(0);
+  const [batchAuditTotal, setBatchAuditTotal] = useState(0);
+  const [batchAuditReports, setBatchAuditReports] = useState<PuzzleAuditReport[]>([]);
+  const [pendingHighRiskImport, setPendingHighRiskImport] = useState<{
+    list: UpsertTrainingPuzzleInput[];
+    highCount: number;
+  } | null>(null);
+  const batchAuditAbortRef = useRef(false);
+
+  const [singleAuditRunning, setSingleAuditRunning] = useState(false);
+  const [singleAuditReport, setSingleAuditReport] = useState<PuzzleAuditReport | null>(null);
+  const [pendingHighRiskSave, setPendingHighRiskSave] = useState(false);
+  const singleAuditSeqRef = useRef(0);
+
   // Single-item edit drawer
   const [editItem, setEditItem] = useState<TrainingPuzzleItem | null>(null);
   const [editLocaleValues, setEditLocaleValues] = useState<Record<LocaleCode, LocaleRecordValue>>({
@@ -703,8 +735,78 @@ export function TrainingPuzzlesPanel({
     setIsCreatingNew(true);
   };
 
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runSinglePuzzleAudit = async () => {
+    if (wasmStatus.phase !== 'ready' || !editItem) return;
+    const fen = editFen.trim();
+    const moves = editMovesText
+      .split(/[\s,，]+/)
+      .map((m) => m.trim().toLowerCase())
+      .filter(Boolean);
+    if (!fen || moves.length === 0) {
+      setSingleAuditReport(null);
+      return;
+    }
+    const seq = ++singleAuditSeqRef.current;
+    setSingleAuditRunning(true);
+    const meta: Record<string, unknown> = { ...(editItem.meta || {}) };
+    if (editKind === 'gauntlet') {
+      meta.verifyMode = editGauntletVerifyMode;
+    }
+    const report = await wasmAuditClient.auditPuzzle(
+      {
+        itemKey: (isCreatingNew ? editItemKeyInput : editItem.itemKey).trim() || 'draft',
+        title: (editLocaleValues['zh-CN']?.title || editItem.title || '未命名题目').trim(),
+        kind: editKind,
+        fen,
+        solutionIccs: moves,
+        meta,
+      },
+      SINGLE_AUDIT_BUDGET,
+    );
+    if (seq === singleAuditSeqRef.current) {
+      setSingleAuditReport(report);
+      setSingleAuditRunning(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!editItem || wasmStatus.phase !== 'ready') {
+      setSingleAuditReport(null);
+      setSingleAuditRunning(false);
+      return;
+    }
+    const fen = editFen.trim();
+    const moves = editMovesText
+      .split(/[\s,，]+/)
+      .map((m) => m.trim().toLowerCase())
+      .filter(Boolean);
+    if (!fen || moves.length === 0) {
+      setSingleAuditReport(null);
+      setSingleAuditRunning(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runSinglePuzzleAudit();
+    }, 450);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editItem?.itemKey, editFen, editMovesText, editKind, editGauntletVerifyMode, wasmStatus.phase, wasmStatus.nnueLoaded]);
+
+  const handleApplyEngineFirstMove = (bestMove: string) => {
+    const moves = editMovesText
+      .split(/[\s,，]+/)
+      .map((m) => m.trim().toLowerCase())
+      .filter(Boolean);
+    if (moves.length === 0) {
+      setEditMovesText(bestMove);
+    } else {
+      moves[0] = bestMove;
+      setEditMovesText(moves.join(' '));
+    }
+    onNotify(`已将首着替换为引擎推荐着法 ${bestMove}，请核对后续变化`, 'info');
+  };
+
+  const executeSaveEdit = async () => {
     if (!editItem) return;
     const moves = editMovesText
       .split(/[\s,，]+/)
@@ -810,6 +912,7 @@ export function TrainingPuzzlesPanel({
       });
       onNotify(`已保存题目「${zhTitle}」`, 'success');
       setEditItem(null);
+      setPendingHighRiskSave(false);
       await onReload();
       onDataMutated();
     } catch (err) {
@@ -817,6 +920,25 @@ export function TrainingPuzzlesPanel({
     } finally {
       setSavingEdit(false);
     }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editItem) return;
+    const moves = editMovesText
+      .split(/[\s,，]+/)
+      .map((m) => m.trim().toLowerCase())
+      .filter(Boolean);
+    const zhTitle = (editLocaleValues['zh-CN']?.title || '').trim();
+    if (!zhTitle || !editFen.trim() || moves.length === 0) {
+      onNotify('简体中文标题、FEN 局面与正解着法均不能为空', 'warning');
+      return;
+    }
+    if (singleAuditReport?.severity === 'high') {
+      setPendingHighRiskSave(true);
+      return;
+    }
+    await executeSaveEdit();
   };
 
   const pendingTranslationIds = useMemo(() => {
@@ -911,6 +1033,7 @@ export function TrainingPuzzlesPanel({
       const text = typeof reader.result === 'string' ? reader.result : '';
       setJsonText(text);
       setPreviewResult(null);
+      setBatchAuditReports([]);
       onNotify(`已载入文件「${file.name}」，可先点击「服务端棋规预检」校验合法性`, 'info');
     };
     reader.onerror = () => onNotify('读取文件失败', 'error');
@@ -936,15 +1059,79 @@ export function TrainingPuzzlesPanel({
     }
   };
 
-  const handleConfirmImport = async () => {
+  const runBatchAuditForList = async (
+    list: UpsertTrainingPuzzleInput[],
+  ): Promise<PuzzleAuditReport[] | null> => {
+    batchAuditAbortRef.current = false;
+    setBatchAuditing(true);
+    setBatchAuditDone(0);
+    setBatchAuditTotal(list.length);
+    setBatchAuditReports([]);
+    const collected: PuzzleAuditReport[] = [];
+    try {
+      for (let i = 0; i < list.length; i += 1) {
+        if (batchAuditAbortRef.current) return null;
+        const item = list[i];
+        const report = await wasmAuditClient.auditPuzzle(
+          {
+            itemKey: item.itemKey,
+            title: item.title || item.translations?.['zh-CN']?.title || item.itemKey,
+            kind: item.kind,
+            fen: item.fen,
+            solutionIccs: item.solutionIccs,
+            meta: item.meta,
+          },
+          BATCH_AUDIT_BUDGET,
+        );
+        if (batchAuditAbortRef.current) return null;
+        collected.push(report);
+        setBatchAuditDone(i + 1);
+        setBatchAuditReports([...collected]);
+      }
+      return collected;
+    } finally {
+      setBatchAuditing(false);
+    }
+  };
+
+  const handleRunBatchAudit = async () => {
+    if (wasmStatus.phase !== 'ready') {
+      onNotify('请先在上方引擎栏载入 .wasm 引擎文件后再执行深度质检', 'warning');
+      return;
+    }
     const list = parseInputOrNotify();
     if (!list) return;
+    const reports = await runBatchAuditForList(list);
+    if (!reports) {
+      onNotify('已停止引擎深度质检', 'info');
+      return;
+    }
+    const highCount = reports.filter((r) => r.severity === 'high').length;
+    const warnCount = reports.filter((r) => r.severity === 'warn').length;
+    if (highCount === 0 && warnCount === 0) {
+      onNotify(`引擎深度质检通过：全部 ${reports.length} 题未发现明显异常`, 'success');
+    } else {
+      onNotify(
+        `引擎深度质检完成：发现高危 ${highCount} 题、预警 ${warnCount} 题（共 ${reports.length} 题）`,
+        highCount > 0 ? 'warning' : 'info',
+      );
+    }
+  };
+
+  const handleAbortBatchAudit = () => {
+    batchAuditAbortRef.current = true;
+    void wasmAuditClient.abortActiveSearch();
+  };
+
+  const executeConfirmImport = async (list: UpsertTrainingPuzzleInput[]) => {
     setImporting(true);
     try {
       const res = await api.importTrainingPuzzles(list);
       onNotify(`批量导入成功：共入库/更新 ${res.imported} 题（最新版本号 v${res.latestVersion}）`, 'success');
       setJsonText('');
       setPreviewResult(null);
+      setBatchAuditReports([]);
+      setPendingHighRiskImport(null);
       setShowImporter(false);
       await onReload();
       onDataMutated();
@@ -953,6 +1140,33 @@ export function TrainingPuzzlesPanel({
     } finally {
       setImporting(false);
     }
+  };
+
+  const handleConfirmImport = async () => {
+    const list = parseInputOrNotify();
+    if (!list) return;
+    const shouldAutoAudit =
+      wasmStatus.phase === 'ready' &&
+      autoAuditSmallBatch &&
+      list.length <= SMALL_BATCH_AUTO_AUDIT_LIMIT;
+
+    if (shouldAutoAudit) {
+      const alreadyAuditedKeys = new Set(batchAuditReports.map((r) => r.itemKey));
+      const sameBatchAudited =
+        batchAuditReports.length === list.length &&
+        list.every((it) => alreadyAuditedKeys.has(it.itemKey));
+      const reports = sameBatchAudited ? batchAuditReports : await runBatchAuditForList(list);
+      if (!reports) {
+        onNotify('已取消导入前的深度质检', 'info');
+        return;
+      }
+      const highCount = reports.filter((r) => r.severity === 'high').length;
+      if (highCount > 0) {
+        setPendingHighRiskImport({ list, highCount });
+        return;
+      }
+    }
+    await executeConfirmImport(list);
   };
 
   const handleToggleActive = async (item: TrainingPuzzleItem) => {
@@ -1301,8 +1515,10 @@ export function TrainingPuzzlesPanel({
                 <button
                   type="button"
                   onClick={() => {
+                    if (batchAuditing) handleAbortBatchAudit();
                     setShowImporter(false);
                     setPreviewResult(null);
+                    setBatchAuditReports([]);
                   }}
                   className="rounded-md p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
                   aria-label="关闭导入面板"
@@ -1312,11 +1528,14 @@ export function TrainingPuzzlesPanel({
               </div>
             </div>
 
+            <WasmAuditBar onNotify={onNotify} />
+
             <textarea
               value={jsonText}
               onChange={(e) => {
                 setJsonText(e.target.value);
                 setPreviewResult(null);
+                setBatchAuditReports([]);
               }}
               rows={7}
               placeholder='粘贴 cloud-training-puzzles-pack-v1.json 内容，例如：{ "items": [ { "itemKey": "...", "kind": "tactic", "title": "...", "fen": "...", "solutionIccs": ["..."], "accessTier": "free" } ] }'
@@ -1356,25 +1575,62 @@ export function TrainingPuzzlesPanel({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={previewing || importing}
-                onClick={handlePreviewImport}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-50 cursor-pointer"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>{previewing ? '预检中…' : '服务端棋规预检（不入库）'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={importing || previewing}
-                onClick={handleConfirmImport}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--xq-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>{importing ? '导入中…' : '确认批量导入'}</span>
-              </button>
+            <BatchAuditSummaryBox
+              running={batchAuditing}
+              doneCount={batchAuditDone}
+              totalCount={batchAuditTotal}
+              reports={batchAuditReports}
+              onAbort={handleAbortBatchAudit}
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {wasmStatus.phase === 'ready' && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--xq-text-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoAuditSmallBatch}
+                      onChange={(e) => setAutoAuditSmallBatch(e.target.checked)}
+                      className="accent-[var(--xq-accent-bg)]"
+                    />
+                    <span>小批量（≤{SMALL_BATCH_AUTO_AUDIT_LIMIT} 题）导入前自动深度质检</span>
+                  </label>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={previewing || importing || batchAuditing}
+                  onClick={handlePreviewImport}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-50 cursor-pointer"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>{previewing ? '预检中…' : '服务端棋规预检（不入库）'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={batchAuditing || importing || previewing}
+                  onClick={() => void handleRunBatchAudit()}
+                  title={
+                    wasmStatus.phase === 'ready'
+                      ? '在浏览器 Web Worker 中逐题执行 MultiPV=2 深度质检（检查漏算、错着与多解）'
+                      : '请先在上方载入 .wasm 引擎文件'
+                  }
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-50 cursor-pointer"
+                >
+                  <Cpu className="h-3.5 w-3.5" />
+                  <span>{batchAuditing ? `深度质检中 (${batchAuditDone}/${batchAuditTotal})…` : '引擎深度质检（MultiPV）'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={importing || previewing || batchAuditing}
+                  onClick={handleConfirmImport}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--xq-accent-fg)] hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{importing ? '导入中…' : '确认批量导入'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -2089,9 +2345,17 @@ export function TrainingPuzzlesPanel({
             </label>
 
             {editFen.trim() && (
-              <div className="pt-2 border-t border-[var(--xq-border)]">
-                <div className="text-[12px] text-[var(--xq-text-muted)] mb-2">实时局面预览</div>
+              <div className="pt-2 border-t border-[var(--xq-border)] space-y-2.5">
+                <div className="text-[12px] text-[var(--xq-text-muted)]">实时局面预览与引擎质检</div>
                 <XiangqiMiniBoard fen={editFen.trim()} moves={previewEditMoves} />
+                <WasmAuditBar compact onNotify={onNotify} />
+                <SinglePuzzleAuditCard
+                  status={wasmStatus}
+                  running={singleAuditRunning}
+                  report={singleAuditReport}
+                  onRerun={() => void runSinglePuzzleAudit()}
+                  onApplyEngineFirstMove={handleApplyEngineFirstMove}
+                />
               </div>
             )}
 
@@ -2133,6 +2397,40 @@ export function TrainingPuzzlesPanel({
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleConfirmHardDelete}
+      />
+
+      <ConfirmDialog
+        open={pendingHighRiskSave}
+        title="引擎质检发现高危问题，确认仍要保存？"
+        description="浏览器 WASM 引擎（MultiPV=2）检测到本题可能存在一步杀漏算、首着劣着或陷阱配置反向等问题。"
+        impacts={(singleAuditReport?.issues || []).map((it) => `${it.title}：${it.detail}`)}
+        danger
+        confirmLabel="忽略预警，仍要保存"
+        loading={savingEdit}
+        onCancel={() => setPendingHighRiskSave(false)}
+        onConfirm={() => void executeSaveEdit()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingHighRiskImport)}
+        title="小批量深度质检发现高危题目，确认仍要导入？"
+        description={
+          pendingHighRiskImport
+            ? `共检测到 ${pendingHighRiskImport.highCount} 道高危题目（可能存在漏算、错着或陷阱反向）。建议先点击取消并对照上方质检报告修正。`
+            : ''
+        }
+        impacts={[
+          '古典排局或特殊教学题允许人工确认后强行入库，服务端仍会执行权威棋规合法性校验。',
+        ]}
+        danger
+        confirmLabel="仍要批量导入"
+        loading={importing}
+        onCancel={() => setPendingHighRiskImport(null)}
+        onConfirm={() => {
+          if (pendingHighRiskImport) {
+            void executeConfirmImport(pendingHighRiskImport.list);
+          }
+        }}
       />
 
       <BatchTranslateModal
