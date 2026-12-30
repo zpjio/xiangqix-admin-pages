@@ -11,7 +11,7 @@
  * and batch JSON puzzle auditing never freeze the admin UI.
  */
 
-interface WasmEngineExports extends WebAssembly.Exports {
+interface WasmEngineExports {
   memory: WebAssembly.Memory;
   xiangqix_wasm_abi_version: () => number;
   xiangqix_wasm_alloc: (len: number) => number;
