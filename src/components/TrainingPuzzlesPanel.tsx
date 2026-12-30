@@ -9,6 +9,7 @@ import {
   FileJson,
   FileUp,
   Languages,
+  Layers,
   Pause,
   Pencil,
   Play,
@@ -92,12 +93,32 @@ const KIND_META: Record<TrainingPuzzleKind, { label: string; badgeClass: string 
 };
 
 const GAUNTLET_REALM_OPTIONS = [
-  { key: 'realm_1_qi', label: '第一境 · 炼气（初窥门径）', order: 1, minElo: 0 },
-  { key: 'realm_2_foundation', label: '第二境 · 筑基（稳守阵脚）', order: 2, minElo: 800 },
-  { key: 'realm_3_core', label: '第三境 · 结丹（杀机初成）', order: 3, minElo: 1100 },
-  { key: 'realm_4_nascent', label: '第四境 · 元婴（中局化境）', order: 4, minElo: 1350 },
-  { key: 'realm_5_deity', label: '第五境 · 化神（纵横楚汉）', order: 5, minElo: 1550 },
+  { key: 'realm_1_qi', shortLabel: '一境·炼气', label: '第一境 · 炼气（初窥门径）', order: 1, minElo: 0 },
+  { key: 'realm_2_foundation', shortLabel: '二境·筑基', label: '第二境 · 筑基（稳守阵脚）', order: 2, minElo: 1150 },
+  { key: 'realm_3_core', shortLabel: '三境·结丹', label: '第三境 · 结丹（杀机初成）', order: 3, minElo: 1300 },
+  { key: 'realm_4_nascent', shortLabel: '四境·元婴', label: '第四境 · 元婴（中局化境）', order: 4, minElo: 1450 },
+  { key: 'realm_5_deity', shortLabel: '五境·化神', label: '第五境 · 化神（纵横楚汉）', order: 5, minElo: 1650 },
 ] as const;
+
+function getGauntletRealmKey(item: TrainingPuzzleItem): string {
+  const m = item.meta;
+  if (m && typeof m.realmKey === 'string' && m.realmKey.trim()) return m.realmKey.trim();
+  return item.category || 'realm_1_qi';
+}
+
+function getGauntletNodeKey(item: TrainingPuzzleItem): string {
+  const m = item.meta;
+  if (m && typeof m.nodeKey === 'string' && m.nodeKey.trim()) return m.nodeKey.trim();
+  return item.itemKey;
+}
+
+function getGauntletNodeOrder(item: TrainingPuzzleItem): number {
+  const m = item.meta;
+  if (m && typeof m.nodeOrder === 'number' && Number.isFinite(m.nodeOrder)) {
+    return Math.max(1, Math.round(m.nodeOrder));
+  }
+  return Math.max(1, item.sortOrder || 1);
+}
 
 const GAUNTLET_SLOT_OPTIONS = [
   { key: 'anti_trap', label: '避坑关 (anti_trap)' },
@@ -250,7 +271,7 @@ function getPuzzleCategoryLabel(item: TrainingPuzzleItem): string {
 
 function extractHint(meta: Record<string, unknown> | undefined): string {
   if (!meta) return '';
-  for (const k of ['drillHint', 'keyPrinciple', 'principle', 'promptText']) {
+  for (const k of ['hintDirection', 'drillHint', 'keyPrinciple', 'principle', 'promptText']) {
     if (typeof meta[k] === 'string' && meta[k]) return meta[k] as string;
   }
   return '';
@@ -364,6 +385,7 @@ export function TrainingPuzzlesPanel({
   onPreviewBoard,
 }: TrainingPuzzlesPanelProps) {
   const [kindFilter, setKindFilter] = useState<'all' | TrainingPuzzleKind>('all');
+  const [realmFilter, setRealmFilter] = useState<'all' | string>('all');
   const [tierFilter, setTierFilter] = useState<'all' | 'free' | 'pro'>('all');
   const [activeFilter, setActiveFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [query, setQuery] = useState('');
@@ -416,9 +438,15 @@ export function TrainingPuzzlesPanel({
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
+    if (kindFilter !== 'gauntlet' && realmFilter !== 'all') {
+      setRealmFilter('all');
+    }
+  }, [kindFilter, realmFilter]);
+
+  useEffect(() => {
     setPage(1);
     setSelectedKeys(new Set());
-  }, [kindFilter, tierFilter, activeFilter, query]);
+  }, [kindFilter, realmFilter, tierFilter, activeFilter, query]);
 
   const kindCounts = useMemo(() => {
     const counts: Record<string, number> = { all: items.length };
@@ -426,6 +454,65 @@ export function TrainingPuzzlesPanel({
       counts[it.kind] = (counts[it.kind] || 0) + 1;
     }
     return counts;
+  }, [items]);
+
+  const gauntletStats = useMemo(() => {
+    const poolByNodeKey = new Map<string, TrainingPuzzleItem[]>();
+    const realmNodesMap = new Map<string, Set<string>>();
+    const realmPuzzleCounts = new Map<string, number>();
+    const gauntletItems = items
+      .filter((it) => it.kind === 'gauntlet')
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.itemKey.localeCompare(b.itemKey));
+
+    for (const it of gauntletItems) {
+      const rk = getGauntletRealmKey(it);
+      const nk = getGauntletNodeKey(it);
+      realmPuzzleCounts.set(rk, (realmPuzzleCounts.get(rk) || 0) + 1);
+      if (!realmNodesMap.has(rk)) realmNodesMap.set(rk, new Set());
+      realmNodesMap.get(rk)!.add(nk);
+      const list = poolByNodeKey.get(nk) || [];
+      list.push(it);
+      poolByNodeKey.set(nk, list);
+    }
+
+    const nodesByRealm = new Map<
+      string,
+      Array<{
+        nodeKey: string;
+        nodeOrder: number;
+        slotType: string;
+        pieceChar: string;
+        title: string;
+        count: number;
+      }>
+    >();
+    for (const [nk, list] of poolByNodeKey.entries()) {
+      const primary = list[0];
+      const rk = getGauntletRealmKey(primary);
+      const m = primary.meta || {};
+      const arr = nodesByRealm.get(rk) || [];
+      arr.push({
+        nodeKey: nk,
+        nodeOrder: getGauntletNodeOrder(primary),
+        slotType: typeof m.slotType === 'string' && m.slotType ? m.slotType : 'tactic',
+        pieceChar: typeof m.pieceChar === 'string' && m.pieceChar ? m.pieceChar : '車',
+        title: getPuzzleDisplayTitle(primary),
+        count: list.length,
+      });
+      nodesByRealm.set(rk, arr);
+    }
+    for (const arr of nodesByRealm.values()) {
+      arr.sort((a, b) => a.nodeOrder - b.nodeOrder || a.nodeKey.localeCompare(b.nodeKey));
+    }
+
+    return {
+      poolByNodeKey,
+      realmNodesMap,
+      realmPuzzleCounts,
+      nodesByRealm,
+      totalPuzzles: gauntletItems.length,
+      totalNodes: poolByNodeKey.size,
+    };
   }, [items]);
 
   const activeCounts = useMemo(() => {
@@ -442,18 +529,25 @@ export function TrainingPuzzlesPanel({
     const q = query.trim().toLowerCase();
     return items.filter((it) => {
       if (kindFilter !== 'all' && it.kind !== kindFilter) return false;
+      if (kindFilter === 'gauntlet' && realmFilter !== 'all' && getGauntletRealmKey(it) !== realmFilter) {
+        return false;
+      }
       if (tierFilter !== 'all' && it.accessTier !== tierFilter) return false;
       if (activeFilter === 'active' && !it.isActive) return false;
       if (activeFilter === 'inactive' && it.isActive) return false;
       if (!q) return true;
+      const nodeKey = it.kind === 'gauntlet' ? getGauntletNodeKey(it).toLowerCase() : '';
+      const realmKey = it.kind === 'gauntlet' ? getGauntletRealmKey(it).toLowerCase() : '';
       return (
         getPuzzleDisplayTitle(it).toLowerCase().includes(q) ||
         it.itemKey.toLowerCase().includes(q) ||
         getPuzzleCategoryLabel(it).toLowerCase().includes(q) ||
-        it.packTag.toLowerCase().includes(q)
+        it.packTag.toLowerCase().includes(q) ||
+        nodeKey.includes(q) ||
+        realmKey.includes(q)
       );
     });
-  }, [items, kindFilter, tierFilter, activeFilter, query]);
+  }, [items, kindFilter, realmFilter, tierFilter, activeFilter, query]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -523,31 +617,85 @@ export function TrainingPuzzlesPanel({
     setEditGauntletSparringRounds(String(typeof m.sparringRounds === 'number' ? m.sparringRounds : 0));
   };
 
+  const makeUniqueItemKey = (base: string): string => {
+    const existing = new Set(items.map((it) => it.itemKey));
+    if (!existing.has(base)) return base;
+    let idx = 2;
+    while (existing.has(`${base}-p${idx}`)) idx += 1;
+    return `${base}-p${idx}`;
+  };
+
   const openCreateGauntlet = () => {
-    const existingGauntletCount = items.filter((it) => it.kind === 'gauntlet').length;
-    const nextOrder = existingGauntletCount + 1;
-    const draftKey = `g-custom-${nextOrder}`;
+    const targetRealmKey =
+      kindFilter === 'gauntlet' && realmFilter !== 'all' ? realmFilter : 'realm_1_qi';
+    const realmOpt =
+      GAUNTLET_REALM_OPTIONS.find((r) => r.key === targetRealmKey) || GAUNTLET_REALM_OPTIONS[0];
+    const realmNodes = gauntletStats.nodesByRealm.get(realmOpt.key) || [];
+    const usedOrders = new Set(realmNodes.map((n) => n.nodeOrder));
+    let nextNodeOrder = 1;
+    while (usedOrders.has(nextNodeOrder)) nextNodeOrder += 1;
+    const draftKey = makeUniqueItemKey(`g${realmOpt.order}-${nextNodeOrder}`);
+    const draftSortOrder = (realmOpt.order - 1) * 100 + nextNodeOrder * 10;
     const draftItem: TrainingPuzzleItem = {
       itemKey: draftKey,
       kind: 'gauntlet',
       title: '',
-      category: 'realm_1_qi',
+      category: realmOpt.key,
       categoryLabel: '1步破阵',
-      difficulty: 'basic',
+      difficulty: realmOpt.order <= 2 ? 'basic' : realmOpt.order === 3 ? 'intermediate' : realmOpt.order === 4 ? 'hard' : 'master',
       fen: '4ka3/4c4/9/9/9/9/9/1R7/9/3K5 w - - 0 1',
       solutionIccs: ['b2b9'],
       meta: {
-        realmKey: 'realm_1_qi',
-        nodeKey: `realm_1_node_${nextOrder}`,
-        nodeOrder: nextOrder,
-        slotType: 'tactic',
+        realmKey: realmOpt.key,
+        realmOrder: realmOpt.order,
+        realmMinElo: realmOpt.minElo,
+        nodeKey: `realm_${realmOpt.order}_node_${nextNodeOrder}`,
+        nodeOrder: nextNodeOrder,
+        slotType: nextNodeOrder === 5 ? 'boss' : 'tactic',
         pieceChar: '車',
         verifyMode: 'mate',
         sparringRounds: 0,
       },
       accessTier: 'free',
       packTag: '',
-      sortOrder: nextOrder,
+      sortOrder: draftSortOrder,
+      isActive: true,
+      version: 0,
+    };
+    openEditor(draftItem);
+    setIsCreatingNew(true);
+  };
+
+  const openAppendToGauntletNodePool = (source: TrainingPuzzleItem) => {
+    const realmKey = getGauntletRealmKey(source);
+    const nodeKey = getGauntletNodeKey(source);
+    const nodeOrder = getGauntletNodeOrder(source);
+    const pool = gauntletStats.poolByNodeKey.get(nodeKey) || [source];
+    const maxSort = pool.reduce((acc, it) => Math.max(acc, it.sortOrder || 0), source.sortOrder || 0);
+    const baseKey = source.itemKey.replace(/-p\d+$/, '');
+    const nextItemKey = makeUniqueItemKey(baseKey);
+    const m = source.meta || {};
+    const draftItem: TrainingPuzzleItem = {
+      itemKey: nextItemKey,
+      kind: 'gauntlet',
+      title: '',
+      category: realmKey,
+      categoryLabel: source.categoryLabel || '',
+      difficulty: source.difficulty,
+      fen: source.fen,
+      solutionIccs: [...source.solutionIccs],
+      meta: {
+        realmKey,
+        nodeKey,
+        nodeOrder,
+        slotType: typeof m.slotType === 'string' && m.slotType ? m.slotType : 'tactic',
+        pieceChar: typeof m.pieceChar === 'string' && m.pieceChar ? m.pieceChar : '車',
+        verifyMode: m.verifyMode === 'tactic' ? 'tactic' : 'mate',
+        sparringRounds: typeof m.sparringRounds === 'number' ? m.sparringRounds : 0,
+      },
+      accessTier: source.accessTier,
+      packTag: source.packTag,
+      sortOrder: maxSort + 1,
       isActive: true,
       version: 0,
     };
@@ -881,7 +1029,7 @@ export function TrainingPuzzlesPanel({
               云端专项训练题库
             </h3>
             <p className="mt-0.5 text-[12px] text-[var(--xq-text-muted)]">
-              按栏目（杀法百科 / 残局定式 / 盲棋心算 / 反陷阱）与权限层级（Free / Pro）统一下发至移动端专项训练。
+              按栏目（杀法百科 / 残局定式 / 盲棋心算 / 反陷阱 / 每日精选 / 破阵图）与权限层级（Free / Pro）统一下发至移动端；破阵图支持同 nodeKey 多题池。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1023,6 +1171,48 @@ export function TrainingPuzzlesPanel({
             </div>
           </div>
         </div>
+
+        {kindFilter === 'gauntlet' && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--xq-amber)]/25 bg-[var(--xq-bg-canvas)] px-3 py-2">
+            <span className="text-[11px] font-medium text-[var(--xq-amber)] mr-1">破阵五境：</span>
+            <button
+              type="button"
+              onClick={() => setRealmFilter('all')}
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                realmFilter === 'all'
+                  ? 'border-[var(--xq-amber)] bg-[var(--xq-amber-soft)] text-[var(--xq-amber)]'
+                  : 'border-[var(--xq-border)] bg-[var(--xq-bg-surface)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-border-strong)]'
+              }`}
+            >
+              <span>全部五境</span>
+              <span className="font-mono-num opacity-80">
+                {gauntletStats.totalNodes}关/{gauntletStats.totalPuzzles}题
+              </span>
+            </button>
+            {GAUNTLET_REALM_OPTIONS.map((r) => {
+              const active = realmFilter === r.key;
+              const nCnt = gauntletStats.realmNodesMap.get(r.key)?.size || 0;
+              const pCnt = gauntletStats.realmPuzzleCounts.get(r.key) || 0;
+              return (
+                <button
+                  key={r.key}
+                  type="button"
+                  onClick={() => setRealmFilter(r.key)}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[var(--xq-amber)] bg-[var(--xq-amber-soft)] text-[var(--xq-amber)]'
+                      : 'border-[var(--xq-border)] bg-[var(--xq-bg-surface)] text-[var(--xq-text-secondary)] hover:border-[var(--xq-border-strong)]'
+                  }`}
+                >
+                  <span>{r.shortLabel}</span>
+                  <span className="font-mono-num opacity-75">
+                    {nCnt}关/{pCnt}题
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Batch Action Bar */}
         {selectedKeys.size > 0 && (
@@ -1234,6 +1424,16 @@ export function TrainingPuzzlesPanel({
                     const km = KIND_META[item.kind] || KIND_META.tactic;
                     const isBusy = busyKey === item.itemKey;
                     const checked = selectedKeys.has(item.itemKey);
+                    const isGauntlet = item.kind === 'gauntlet';
+                    const gRealmKey = isGauntlet ? getGauntletRealmKey(item) : '';
+                    const gRealmOpt = isGauntlet
+                      ? GAUNTLET_REALM_OPTIONS.find((r) => r.key === gRealmKey)
+                      : undefined;
+                    const gNodeKey = isGauntlet ? getGauntletNodeKey(item) : '';
+                    const gNodeOrder = isGauntlet ? getGauntletNodeOrder(item) : 0;
+                    const gPool = isGauntlet ? gauntletStats.poolByNodeKey.get(gNodeKey) || [item] : [];
+                    const gPoolIdx = isGauntlet ? gPool.findIndex((p) => p.itemKey === item.itemKey) : -1;
+                    const gVerifyMode = item.meta?.verifyMode === 'tactic' ? 'tactic' : 'mate';
                     return (
                       <tr
                         key={item.itemKey}
@@ -1279,13 +1479,46 @@ export function TrainingPuzzlesPanel({
                           </div>
                         </td>
                         <td className="px-3 py-3 whitespace-nowrap">
-                          <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-medium ${km.badgeClass}`}>
-                            {km.label}
-                          </span>
-                          {item.categoryLabel && (
-                            <span className="ml-1.5 text-[12px] text-[var(--xq-text-secondary)]">
-                              {item.categoryLabel}
+                          <div className="flex items-center gap-1.5">
+                            <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-medium ${km.badgeClass}`}>
+                              {km.label}
                             </span>
+                            {isGauntlet ? (
+                              <span className="text-[12px] font-medium text-[var(--xq-text-primary)]">
+                                {gRealmOpt ? gRealmOpt.shortLabel : gRealmKey} · 第{gNodeOrder}关
+                              </span>
+                            ) : (
+                              item.categoryLabel && (
+                                <span className="text-[12px] text-[var(--xq-text-secondary)]">
+                                  {item.categoryLabel}
+                                </span>
+                              )
+                            )}
+                          </div>
+                          {isGauntlet && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                              <span className="font-mono text-[var(--xq-text-muted)]">{gNodeKey}</span>
+                              <span
+                                className={`inline-flex items-center gap-0.5 rounded border px-1 py-0 font-mono-num ${
+                                  gPool.length > 1
+                                    ? 'border-[var(--xq-amber)]/40 bg-[var(--xq-amber-soft)] text-[var(--xq-amber)]'
+                                    : 'border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-muted)]'
+                                }`}
+                                title={
+                                  gPool.length > 1
+                                    ? `该节点题池共 ${gPool.length} 题，当前第 ${gPoolIdx + 1} 题（第 1 题为主展示题）`
+                                    : '当前节点仅 1 题，可点击右侧按钮追加题池'
+                                }
+                              >
+                                <Layers className="h-2.5 w-2.5" />
+                                {gPool.length > 1
+                                  ? `池 ${gPoolIdx + 1}/${gPool.length}${gPoolIdx === 0 ? ' 主' : ''}`
+                                  : '单题'}
+                              </span>
+                              <span className="rounded border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-1 py-0 text-[var(--xq-text-muted)]">
+                                {gVerifyMode === 'mate' ? '绝杀' : '战术'}
+                              </span>
+                            </div>
                           )}
                         </td>
                         <td className="px-3 py-3 whitespace-nowrap">
@@ -1337,6 +1570,17 @@ export function TrainingPuzzlesPanel({
                             >
                               <Eye className="h-4 w-4" />
                             </button>
+                            {isGauntlet && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openAppendToGauntletNodePool(item)}
+                                className="rounded-md p-1.5 text-[var(--xq-amber)] hover:bg-[var(--xq-amber-soft)] disabled:opacity-50 cursor-pointer"
+                                title={`同节点（${gNodeKey}）追加新题到题池`}
+                              >
+                                <Layers className="h-4 w-4" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={isBusy}
@@ -1378,6 +1622,15 @@ export function TrainingPuzzlesPanel({
               {pagedItems.map((item) => {
                 const km = KIND_META[item.kind] || KIND_META.tactic;
                 const isBusy = busyKey === item.itemKey;
+                const isGauntlet = item.kind === 'gauntlet';
+                const gRealmKey = isGauntlet ? getGauntletRealmKey(item) : '';
+                const gRealmOpt = isGauntlet
+                  ? GAUNTLET_REALM_OPTIONS.find((r) => r.key === gRealmKey)
+                  : undefined;
+                const gNodeKey = isGauntlet ? getGauntletNodeKey(item) : '';
+                const gNodeOrder = isGauntlet ? getGauntletNodeOrder(item) : 0;
+                const gPool = isGauntlet ? gauntletStats.poolByNodeKey.get(gNodeKey) || [item] : [];
+                const gPoolIdx = isGauntlet ? gPool.findIndex((p) => p.itemKey === item.itemKey) : -1;
                 return (
                   <article key={item.itemKey} className="p-4 space-y-2 text-xs">
                     <div className="flex items-start justify-between gap-2">
@@ -1401,10 +1654,21 @@ export function TrainingPuzzlesPanel({
                       <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${km.badgeClass}`}>
                         {km.label}
                       </span>
-                      {getPuzzleCategoryLabel(item) && (
-                        <span className="text-[11px] text-[var(--xq-text-secondary)]">
-                          {getPuzzleCategoryLabel(item)}
-                        </span>
+                      {isGauntlet ? (
+                        <>
+                          <span className="text-[11px] font-medium text-[var(--xq-text-primary)]">
+                            {gRealmOpt ? gRealmOpt.shortLabel : gRealmKey} · 第{gNodeOrder}关
+                          </span>
+                          <span className="rounded border border-[var(--xq-amber)]/35 bg-[var(--xq-amber-soft)] px-1 py-0 font-mono-num text-[10px] text-[var(--xq-amber)]">
+                            {gPool.length > 1 ? `池 ${gPoolIdx + 1}/${gPool.length}` : gNodeKey}
+                          </span>
+                        </>
+                      ) : (
+                        getPuzzleCategoryLabel(item) && (
+                          <span className="text-[11px] text-[var(--xq-text-secondary)]">
+                            {getPuzzleCategoryLabel(item)}
+                          </span>
+                        )
                       )}
                       {TARGET_LOCALES.map((loc) => {
                         const tr = item.translations?.[loc];
@@ -1441,6 +1705,16 @@ export function TrainingPuzzlesPanel({
                       >
                         预览
                       </button>
+                      {isGauntlet && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openAppendToGauntletNodePool(item)}
+                          className="rounded-md border border-[var(--xq-amber)]/40 bg-[var(--xq-amber-soft)] px-2.5 py-1 text-[11px] text-[var(--xq-amber)]"
+                        >
+                          同节点加题
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={isBusy}
@@ -1632,10 +1906,63 @@ export function TrainingPuzzlesPanel({
               </label>
             </div>
 
-            {editKind === 'gauntlet' && (
+            {editKind === 'gauntlet' && (() => {
+              const existingRealmNodes = gauntletStats.nodesByRealm.get(editGauntletRealmKey) || [];
+              const matchingPool = gauntletStats.poolByNodeKey.get(editGauntletNodeKey.trim()) || [];
+              const otherPoolCount = matchingPool.filter((p) => p.itemKey !== (isCreatingNew ? editItemKeyInput.trim() : editItem.itemKey)).length;
+              return (
               <div className="rounded-xl border border-[var(--xq-amber)]/35 bg-[var(--xq-bg-canvas)] p-3.5 space-y-3">
-                <div className="text-[12px] font-semibold text-[var(--xq-amber)]">
-                  破阵图专属配置（四语共享）
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[12px] font-semibold text-[var(--xq-amber)]">
+                    破阵图专属配置（四语共享 · 支持同节点多题池）
+                  </div>
+                  <span className="text-[11px] text-[var(--xq-text-muted)]">
+                    须红先 (w) · 同 nodeKey 自动折叠为多题池
+                  </span>
+                </div>
+                {existingRealmNodes.length > 0 && (
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--xq-text-muted)]">
+                      快捷挂入本境已有节点（选填，选中将自动填充 nodeKey / 关序 / 关卡类型 / 印字）
+                    </span>
+                    <select
+                      value={
+                        existingRealmNodes.some((n) => n.nodeKey === editGauntletNodeKey.trim())
+                          ? editGauntletNodeKey.trim()
+                          : ''
+                      }
+                      onChange={(e) => {
+                        const chosen = existingRealmNodes.find((n) => n.nodeKey === e.target.value);
+                        if (!chosen) return;
+                        setEditGauntletNodeKey(chosen.nodeKey);
+                        setEditGauntletNodeOrder(String(chosen.nodeOrder));
+                        setEditGauntletSlotType(chosen.slotType);
+                        setEditGauntletPieceChar(chosen.pieceChar);
+                      }}
+                      className={INPUT_CLS}
+                    >
+                      <option value="">— 新建独立节点或手动填写下方 nodeKey —</option>
+                      {existingRealmNodes.map((n) => (
+                        <option key={n.nodeKey} value={n.nodeKey}>
+                          第 {n.nodeOrder} 关 · {n.title}（{n.nodeKey} · 当前 {n.count} 题）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <div className="rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-3 py-2 text-[11px] text-[var(--xq-text-secondary)]">
+                  {otherPoolCount > 0 ? (
+                    <span>
+                      当前节点 <code className="font-mono text-[var(--xq-amber)]">{editGauntletNodeKey.trim()}</code> 已有{' '}
+                      <strong className="text-[var(--xq-text-primary)]">{otherPoolCount}</strong> 道其他题目；保存后将按{' '}
+                      <code className="font-mono">sortOrder</code> 升序折叠为多题池（首题为节点主展示题）。
+                    </span>
+                  ) : (
+                    <span>
+                      当前 <code className="font-mono text-[var(--xq-text-primary)]">{editGauntletNodeKey.trim() || '未填写'}</code>{' '}
+                      为独立节点首题；如需同一关挂多道题，复用相同 <code className="font-mono">nodeKey</code> 即可。
+                    </span>
+                  )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="space-y-1">
@@ -1724,7 +2051,8 @@ export function TrainingPuzzlesPanel({
                   </label>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             <label className="block space-y-1">
               <span className="text-[12px] text-[var(--xq-text-secondary)]">FEN 局面</span>
