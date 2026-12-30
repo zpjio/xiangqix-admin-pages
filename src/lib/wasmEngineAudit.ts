@@ -3,11 +3,16 @@
  *
  * - Persists `.wasm` and optional `.xqnn` binaries in browser IndexedDB
  *   (`xiangqix_admin_wasm_cache`) for instant reload readiness.
+ * - Supports zero-config authenticated auto-bootstrap from
+ *   `VITE_WASM_ENGINE_URL` (default `/v1/admin/assets/engine.wasm`) and optional
+ *   `VITE_WASM_NNUE_URL`, attaching the Admin Bearer token only for `/v1/admin/`
+ *   requests so engine binaries are never exposed publicly.
  * - Runs all MultiPV=2 searches inside `xiangqiAuditWorker.ts` off the main thread.
  * - Evaluates puzzles for Cook (faster mate), best-move divergence, multi-solution
  *   ambiguity, weak tactical advantage, and anti-trap sanity issues.
  */
 
+import { getStoredSessionToken } from '../services/adminApi';
 import type {
   AuditWorkerRequest,
   AuditWorkerResponse,
@@ -101,6 +106,11 @@ export const BATCH_AUDIT_BUDGET: AuditSearchBudget = {
 
 export const SMALL_BATCH_AUTO_AUDIT_LIMIT = 20;
 
+const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+const DEFAULT_WASM_URL =
+  (metaEnv?.VITE_WASM_ENGINE_URL || '').trim() || '/v1/admin/assets/engine.wasm';
+const DEFAULT_NNUE_URL = (metaEnv?.VITE_WASM_NNUE_URL || '').trim();
+
 const IDB_NAME = 'xiangqix_admin_wasm_cache';
 const IDB_STORE = 'assets';
 const IDB_VERSION = 1;
@@ -110,6 +120,37 @@ interface CachedAssetRecord {
   name: string;
   bytes: ArrayBuffer;
   updatedAt: number;
+}
+
+function isWasmBinary(buf: ArrayBuffer): boolean {
+  if (buf.byteLength < 8) return false;
+  const header = new Uint8Array(buf, 0, 4);
+  return header[0] === 0x00 && header[1] === 0x61 && header[2] === 0x73 && header[3] === 0x6d;
+}
+
+function isProtectedAdminUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/v1/admin/')) return true;
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    return parsed.origin === window.location.origin && parsed.pathname.startsWith('/v1/admin/');
+  } catch {
+    return false;
+  }
+}
+
+function buildAssetFetchInit(url: string): RequestInit {
+  const headers: Record<string, string> = {};
+  if (isProtectedAdminUrl(url)) {
+    const token = getStoredSessionToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  return {
+    headers,
+    cache: 'no-store',
+  };
 }
 
 function openCacheDb(): Promise<IDBDatabase | null> {
@@ -500,37 +541,80 @@ class WasmAuditClient {
     }
   }
 
+  private async trySilentAutoBootstrap(): Promise<void> {
+    if (!DEFAULT_WASM_URL) return;
+    if (isProtectedAdminUrl(DEFAULT_WASM_URL) && !getStoredSessionToken()) {
+      return;
+    }
+    try {
+      const resp = await fetch(DEFAULT_WASM_URL, buildAssetFetchInit(DEFAULT_WASM_URL));
+      if (!resp.ok) return;
+      const buf = await resp.arrayBuffer();
+      if (!isWasmBinary(buf)) return;
+      const inferredName =
+        (DEFAULT_WASM_URL.split('?')[0] || '').split('/').pop() || 'xiangqix_engine.wasm';
+      await this.loadWasmBytes(buf, inferredName);
+
+      if (DEFAULT_NNUE_URL && !this.cachedNnueBytes) {
+        if (!isProtectedAdminUrl(DEFAULT_NNUE_URL) || getStoredSessionToken()) {
+          const nnueResp = await fetch(DEFAULT_NNUE_URL, buildAssetFetchInit(DEFAULT_NNUE_URL));
+          if (nnueResp.ok) {
+            const contentType = nnueResp.headers.get('content-type') || '';
+            if (!contentType.includes('text/html')) {
+              const nnueBuf = await nnueResp.arrayBuffer();
+              if (nnueBuf.byteLength > 0) {
+                const nnueName =
+                  (DEFAULT_NNUE_URL.split('?')[0] || '').split('/').pop() || 'weights.xqnn';
+                await this.loadNnueBytes(nnueBuf, nnueName);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Optional auto-bootstrap fails silently so normal admin workflows are never interrupted.
+    }
+  }
+
   /**
-   * Restores previously uploaded `.wasm` and `.xqnn` binaries from IndexedDB once per session.
+   * Restores previously uploaded `.wasm` and `.xqnn` binaries from IndexedDB once per session,
+   * or silently bootstraps from the authenticated admin asset endpoint if configured.
    */
   async hydrateFromCache(): Promise<void> {
     if (this.hydratePromise) return this.hydratePromise;
     this.hydratePromise = (async () => {
       const [wasmRec, nnueRec] = await Promise.all([idbGet('wasm'), idbGet('nnue')]);
-      if (!wasmRec || wasmRec.bytes.byteLength === 0) return;
-      this.cachedWasmBytes = wasmRec.bytes;
-      this.cachedNnueBytes = nnueRec && nnueRec.bytes.byteLength > 0 ? nnueRec.bytes : null;
-      this.emit({
-        wasmName: wasmRec.name,
-        wasmSize: wasmRec.bytes.byteLength,
-        nnueName: nnueRec?.name ?? null,
-        nnueSize: nnueRec?.bytes.byteLength ?? 0,
-        hydratedFromCache: true,
-      });
-      try {
-        await this.initializeWorkerFromMemory();
-      } catch (err) {
+      if (wasmRec && wasmRec.bytes.byteLength > 0 && isWasmBinary(wasmRec.bytes)) {
+        this.cachedWasmBytes = wasmRec.bytes;
+        this.cachedNnueBytes = nnueRec && nnueRec.bytes.byteLength > 0 ? nnueRec.bytes : null;
         this.emit({
-          phase: 'error',
-          error: err instanceof Error ? err.message : '恢复缓存 WASM 失败',
+          wasmName: wasmRec.name,
+          wasmSize: wasmRec.bytes.byteLength,
+          nnueName: nnueRec?.name ?? null,
+          nnueSize: nnueRec?.bytes.byteLength ?? 0,
+          hydratedFromCache: true,
         });
+        try {
+          await this.initializeWorkerFromMemory();
+          return;
+        } catch (err) {
+          this.emit({
+            phase: 'error',
+            error: err instanceof Error ? err.message : '恢复缓存 WASM 失败',
+          });
+          return;
+        }
       }
+      await this.trySilentAutoBootstrap();
     })();
     return this.hydratePromise;
   }
 
   async loadWasmBytes(bytes: ArrayBuffer, name: string): Promise<void> {
     if (bytes.byteLength === 0) throw new Error('WASM 文件为空');
+    if (!isWasmBinary(bytes)) {
+      throw new Error('所选内容不是有效的 WebAssembly (.wasm) 二进制文件');
+    }
     this.cachedWasmBytes = bytes.slice(0);
     this.emit({
       phase: 'loading',
@@ -583,7 +667,7 @@ class WasmAuditClient {
   async loadFromUrl(url: string, kind: 'wasm' | 'nnue'): Promise<void> {
     const trimmed = url.trim();
     if (!trimmed) throw new Error('请输入有效的资源 URL');
-    const resp = await fetch(trimmed);
+    const resp = await fetch(trimmed, buildAssetFetchInit(trimmed));
     if (!resp.ok) {
       throw new Error(`下载失败（HTTP ${resp.status}）`);
     }
@@ -601,6 +685,7 @@ class WasmAuditClient {
     this.terminateWorker('已清除本地缓存的 WASM 引擎');
     this.cachedWasmBytes = null;
     this.cachedNnueBytes = null;
+    this.hydratePromise = null;
     await idbClearAll();
     this.emit({
       phase: 'idle',
