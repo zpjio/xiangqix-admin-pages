@@ -3,10 +3,10 @@
  *
  * - Persists `.wasm` and optional `.xqnn` binaries in browser IndexedDB
  *   (`xiangqix_admin_wasm_cache`) for instant reload readiness.
- * - Supports zero-config authenticated auto-bootstrap from
- *   `VITE_WASM_ENGINE_URL` (default `/v1/admin/assets/engine.wasm`) and optional
- *   `VITE_WASM_NNUE_URL`, attaching the Admin Bearer token only for `/v1/admin/`
- *   requests so engine binaries are never exposed publicly.
+ * - Reuses `xiangqix-mobile`'s existing engine artifact (`weapp-mvp-i32` ABI v5)
+ *   and `xiangqix-server`'s `/v1/download/xqnn/v6_0_small/xiangqix_v6_0_small.xqnn`
+ *   weight proxy (with SHA-256 verification), while also supporting authenticated
+ *   `/v1/admin/assets/engine.wasm` and local file overrides for private weights.
  * - Runs all MultiPV=2 searches inside `xiangqiAuditWorker.ts` off the main thread.
  * - Evaluates puzzles for Cook (faster mate), best-move divergence, multi-solution
  *   ambiguity, weak tactical advantage, and anti-trap sanity issues.
@@ -107,9 +107,30 @@ export const BATCH_AUDIT_BUDGET: AuditSearchBudget = {
 export const SMALL_BATCH_AUTO_AUDIT_LIMIT = 20;
 
 const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
-const DEFAULT_WASM_URL =
-  (metaEnv?.VITE_WASM_ENGINE_URL || '').trim() || '/v1/admin/assets/engine.wasm';
-const DEFAULT_NNUE_URL = (metaEnv?.VITE_WASM_NNUE_URL || '').trim();
+const BASE_URL = (metaEnv?.BASE_URL || '/admin/').replace(/\/?$/, '/');
+
+// Pinned default NNUE weight shared with `xiangqix-mobile/engine.lock.json` (`v6_0_small`).
+const PINNED_MOBILE_NNUE = {
+  url: '/v1/download/xqnn/v6_0_small/xiangqix_v6_0_small.xqnn',
+  file: 'xiangqix_v6_0_small.xqnn',
+  bytes: 2074060,
+  sha256: '95cdd76f07c04d04777da08e558321f11e9da517e5e7648b59a79617d1e82172',
+};
+
+const ENV_WASM_URL = (metaEnv?.VITE_WASM_ENGINE_URL || '').trim();
+const ENV_NNUE_URL = (metaEnv?.VITE_WASM_NNUE_URL || '').trim();
+
+const DEFAULT_WASM_CANDIDATES: string[] = Array.from(
+  new Set(
+    [
+      ENV_WASM_URL,
+      '/v1/admin/assets/engine.wasm',
+      `${BASE_URL}engine/xiangqix_engine.wasm`,
+    ].filter(Boolean),
+  ),
+);
+
+const DEFAULT_NNUE_URL = ENV_NNUE_URL || PINNED_MOBILE_NNUE.url;
 
 const IDB_NAME = 'xiangqix_admin_wasm_cache';
 const IDB_STORE = 'assets';
@@ -126,6 +147,14 @@ function isWasmBinary(buf: ArrayBuffer): boolean {
   if (buf.byteLength < 8) return false;
   const header = new Uint8Array(buf, 0, 4);
   return header[0] === 0x00 && header[1] === 0x61 && header[2] === 0x73 && header[3] === 0x6d;
+}
+
+async function computeSha256Hex(buf: ArrayBuffer): Promise<string | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 function isProtectedAdminUrl(url: string): boolean {
@@ -541,44 +570,58 @@ class WasmAuditClient {
     }
   }
 
-  private async trySilentAutoBootstrap(): Promise<void> {
-    if (!DEFAULT_WASM_URL) return;
-    if (isProtectedAdminUrl(DEFAULT_WASM_URL) && !getStoredSessionToken()) {
+  private async trySilentAutoBootstrapNnue(): Promise<void> {
+    if (!DEFAULT_NNUE_URL || this.cachedNnueBytes) return;
+    if (isProtectedAdminUrl(DEFAULT_NNUE_URL) && !getStoredSessionToken()) {
       return;
     }
     try {
-      const resp = await fetch(DEFAULT_WASM_URL, buildAssetFetchInit(DEFAULT_WASM_URL));
-      if (!resp.ok) return;
-      const buf = await resp.arrayBuffer();
-      if (!isWasmBinary(buf)) return;
-      const inferredName =
-        (DEFAULT_WASM_URL.split('?')[0] || '').split('/').pop() || 'xiangqix_engine.wasm';
-      await this.loadWasmBytes(buf, inferredName);
+      const nnueResp = await fetch(DEFAULT_NNUE_URL, buildAssetFetchInit(DEFAULT_NNUE_URL));
+      if (!nnueResp.ok) return;
+      const contentType = nnueResp.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) return;
+      const nnueBuf = await nnueResp.arrayBuffer();
+      if (nnueBuf.byteLength === 0) return;
 
-      if (DEFAULT_NNUE_URL && !this.cachedNnueBytes) {
-        if (!isProtectedAdminUrl(DEFAULT_NNUE_URL) || getStoredSessionToken()) {
-          const nnueResp = await fetch(DEFAULT_NNUE_URL, buildAssetFetchInit(DEFAULT_NNUE_URL));
-          if (nnueResp.ok) {
-            const contentType = nnueResp.headers.get('content-type') || '';
-            if (!contentType.includes('text/html')) {
-              const nnueBuf = await nnueResp.arrayBuffer();
-              if (nnueBuf.byteLength > 0) {
-                const nnueName =
-                  (DEFAULT_NNUE_URL.split('?')[0] || '').split('/').pop() || 'weights.xqnn';
-                await this.loadNnueBytes(nnueBuf, nnueName);
-              }
-            }
-          }
-        }
+      // Verify size & SHA-256 when pulling the pinned mobile v6_0_small weight.
+      if (DEFAULT_NNUE_URL === PINNED_MOBILE_NNUE.url) {
+        if (nnueBuf.byteLength !== PINNED_MOBILE_NNUE.bytes) return;
+        const hash = await computeSha256Hex(nnueBuf);
+        if (hash && hash !== PINNED_MOBILE_NNUE.sha256) return;
       }
+
+      const nnueName =
+        (DEFAULT_NNUE_URL.split('?')[0] || '').split('/').pop() || PINNED_MOBILE_NNUE.file;
+      await this.loadNnueBytes(nnueBuf, nnueName);
     } catch {
-      // Optional auto-bootstrap fails silently so normal admin workflows are never interrupted.
+      // Optional NNUE upgrade fails silently; WASM-HCE remains ready.
+    }
+  }
+
+  private async trySilentAutoBootstrap(): Promise<void> {
+    for (const candidateUrl of DEFAULT_WASM_CANDIDATES) {
+      if (isProtectedAdminUrl(candidateUrl) && !getStoredSessionToken()) {
+        continue;
+      }
+      try {
+        const resp = await fetch(candidateUrl, buildAssetFetchInit(candidateUrl));
+        if (!resp.ok) continue;
+        const buf = await resp.arrayBuffer();
+        if (!isWasmBinary(buf)) continue;
+        const inferredName =
+          (candidateUrl.split('?')[0] || '').split('/').pop() || 'xiangqix_engine.wasm';
+        await this.loadWasmBytes(buf, inferredName);
+        await this.trySilentAutoBootstrapNnue();
+        return;
+      } catch {
+        // Try next candidate silently.
+      }
     }
   }
 
   /**
    * Restores previously uploaded `.wasm` and `.xqnn` binaries from IndexedDB once per session,
-   * or silently bootstraps from the authenticated admin asset endpoint if configured.
+   * or silently bootstraps from configured/synced engine assets and the mobile NNUE weight proxy.
    */
   async hydrateFromCache(): Promise<void> {
     if (this.hydratePromise) return this.hydratePromise;
@@ -596,6 +639,9 @@ class WasmAuditClient {
         });
         try {
           await this.initializeWorkerFromMemory();
+          if (!this.cachedNnueBytes) {
+            void this.trySilentAutoBootstrapNnue();
+          }
           return;
         } catch (err) {
           this.emit({
