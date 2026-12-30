@@ -26,7 +26,9 @@ export type AuditIssueCode =
   | 'cook_mate_in_1'
   | 'mate_move_mismatch'
   | 'solution_blunder'
+  | 'endgame_draw_broken'
   | 'anti_trap_bad_move_wins'
+  | 'anti_trap_bad_move_not_punished'
   | 'best_move_differs'
   | 'multi_solution_mate'
   | 'multi_solution_cp'
@@ -265,13 +267,107 @@ function getLineFirstMove(line: WasmSearchLine | undefined): string | null {
   return mv || null;
 }
 
-function isMateGoalPuzzle(puzzle: AuditPuzzleTarget): boolean {
+export interface EvaluateSearchExtras {
+  /** Solver-perspective centipawn evaluation after playing anti-trap badMoveIccs. */
+  badMoveScoreCp?: number | null;
+  /** Solver-perspective mate-in-N after playing anti-trap badMoveIccs (negative means solver gets mated). */
+  badMoveMateIn?: number | null;
+}
+
+/**
+ * Applies a sequence of ICCS moves (e.g. ['h2e2', 'h7e7']) to a Xiangqi FEN board
+ * and flips the side-to-move token accordingly. Returns null if the FEN or any move is malformed.
+ */
+export function applyIccsSequenceToFen(fen: string, moves: string[]): string | null {
+  const parts = fen.trim().split(/\s+/);
+  if (parts.length < 2) return null;
+  const rankStrs = parts[0].split('/');
+  if (rankStrs.length !== 10) return null;
+
+  const board: string[][] = [];
+  for (const rStr of rankStrs) {
+    const row: string[] = [];
+    for (const ch of rStr) {
+      if (ch >= '1' && ch <= '9') {
+        const count = Number(ch);
+        for (let k = 0; k < count; k++) row.push('');
+      } else {
+        row.push(ch);
+      }
+    }
+    if (row.length !== 9) return null;
+    board.push(row);
+  }
+
+  let side = parts[1].toLowerCase();
+  if (side !== 'w' && side !== 'b') return null;
+
+  for (const rawMove of moves) {
+    const mv = normalizeIccs(rawMove);
+    if (!/^[a-i][0-9][a-i][0-9]$/.test(mv)) return null;
+    const c1 = mv.charCodeAt(0) - 97;
+    const r1 = 9 - (mv.charCodeAt(1) - 48);
+    const c2 = mv.charCodeAt(2) - 97;
+    const r2 = 9 - (mv.charCodeAt(3) - 48);
+    const piece = board[r1]?.[c1];
+    if (!piece) return null;
+    board[r2][c2] = piece;
+    board[r1][c1] = '';
+    side = side === 'w' ? 'b' : 'w';
+  }
+
+  const nextRanks = board.map((row) => {
+    let out = '';
+    let empty = 0;
+    for (const cell of row) {
+      if (!cell) {
+        empty++;
+      } else {
+        if (empty > 0) {
+          out += String(empty);
+          empty = 0;
+        }
+        out += cell;
+      }
+    }
+    if (empty > 0) out += String(empty);
+    return out;
+  });
+
+  parts[0] = nextRanks.join('/');
+  parts[1] = side;
+  return parts.join(' ');
+}
+
+export function isMateGoalPuzzle(puzzle: AuditPuzzleTarget): boolean {
   if (puzzle.kind === 'mate') return true;
-  if (puzzle.kind === 'gauntlet') {
-    const verifyMode = typeof puzzle.meta?.verifyMode === 'string' ? puzzle.meta.verifyMode : '';
+  const verifyMode = typeof puzzle.meta?.verifyMode === 'string' ? puzzle.meta.verifyMode.trim().toLowerCase() : '';
+  if (puzzle.kind === 'tactic') {
+    return verifyMode !== 'tactic';
+  }
+  if (puzzle.kind === 'gauntlet' || puzzle.kind === 'daily') {
     return verifyMode === 'mate';
   }
   return false;
+}
+
+export function isEndgameDrawPuzzle(puzzle: AuditPuzzleTarget): boolean {
+  if (puzzle.kind !== 'endgame') return false;
+  const goal = typeof puzzle.meta?.goal === 'string' ? puzzle.meta.goal.trim().toLowerCase() : '';
+  const goalCode = typeof puzzle.meta?.goalCode === 'string' ? puzzle.meta.goalCode.trim().toLowerCase() : '';
+  return goal === 'draw' || goalCode === 'draw';
+}
+
+export function isBlindfoldReadTarget(puzzle: AuditPuzzleTarget): boolean {
+  if (puzzle.kind !== 'blindfold') return false;
+  const mode = typeof puzzle.meta?.mode === 'string' ? puzzle.meta.mode.trim().toLowerCase() : '';
+  return mode === 'read-target' || puzzle.solutionIccs.length === 0;
+}
+
+function isGauntletAntiTrapSlot(puzzle: AuditPuzzleTarget): boolean {
+  if (puzzle.kind !== 'gauntlet') return false;
+  const slotType = typeof puzzle.meta?.slotType === 'string' ? puzzle.meta.slotType.trim().toLowerCase() : '';
+  return slotType === 'anti_trap';
 }
 
 function getAntiTrapBadMove(puzzle: AuditPuzzleTarget): string | null {
@@ -289,6 +385,7 @@ function getAntiTrapBadMove(puzzle: AuditPuzzleTarget): string | null {
 export function evaluateSearchOutcome(
   puzzle: AuditPuzzleTarget,
   res: WasmSearchEnvelope,
+  extras?: EvaluateSearchExtras,
 ): PuzzleAuditReport {
   const expectedFirstMove = normalizeIccs(puzzle.solutionIccs[0]);
   const lines = Array.isArray(res.lines) ? res.lines : [];
@@ -307,6 +404,8 @@ export function evaluateSearchOutcome(
   const issues: AuditIssue[] = [];
 
   const mateGoal = isMateGoalPuzzle(puzzle);
+  const drawGoal = isEndgameDrawPuzzle(puzzle);
+  const gauntletAntiTrap = isGauntletAntiTrapSlot(puzzle);
   const expectedIsBest = Boolean(expectedFirstMove && engineBestMove && expectedFirstMove === engineBestMove);
 
   // 1. Cook detection: engine finds immediate mate-in-1 on a different move while solution is multi-ply.
@@ -348,8 +447,22 @@ export function evaluateSearchOutcome(
     }
   }
 
-  // 3. Expected first move appears in Top-2 but is clearly losing or far worse than bestmove.
-  if (expectedLine && !expectedIsBest && engineBestMove) {
+  // 3. Expected first move appears in Top-2 (or is bestmove on draw-goal) but is clearly losing or far worse than bestmove.
+  if (drawGoal) {
+    const evalCp = expectedLine ? expectedLine.scoreCp : (expectedIsBest ? scoreCp : null);
+    const evalMate = expectedLine ? expectedLine.mateIn : (expectedIsBest ? mateIn : null);
+    const drawBroken =
+      (evalMate !== null && evalMate < 0) ||
+      (evalMate === null && evalCp !== null && evalCp <= -150);
+    if (drawBroken) {
+      issues.push({
+        code: 'endgame_draw_broken',
+        severity: 'high',
+        title: '守和残局配置首着疑似败着',
+        detail: `配置守和首着 ${expectedFirstMove} 评分为 ${formatEngineScore(evalCp, evalMate)}，无法守住和棋（引擎最优为 ${engineBestMove || '—'}，${formatEngineScore(scoreCp, mateIn)}）。`,
+      });
+    }
+  } else if (expectedLine && !expectedIsBest && engineBestMove) {
     const expIsLosing =
       (expectedLine.mateIn !== null && expectedLine.mateIn < 0) ||
       (expectedLine.mateIn === null && expectedLine.scoreCp <= -150);
@@ -367,7 +480,7 @@ export function evaluateSearchOutcome(
     }
   }
 
-  // 4. Anti-trap sanity check: badMoveIccs should not be the engine's winning best move.
+  // 4. Anti-trap sanity check: badMoveIccs should not win, and should be meaningfully worse than bestmove.
   const badMove = getAntiTrapBadMove(puzzle);
   if (badMove && engineBestMove && badMove === engineBestMove) {
     const badMoveWins = (mateIn !== null && mateIn > 0) || (scoreCp !== null && scoreCp >= 180);
@@ -380,12 +493,37 @@ export function evaluateSearchOutcome(
       });
     }
   }
+  if (badMove && issues.every((i) => i.code !== 'anti_trap_bad_move_wins')) {
+    const badLine = lines.find((l) => getLineFirstMove(l) === badMove);
+    const badCp = extras?.badMoveScoreCp !== undefined ? extras.badMoveScoreCp : (badLine?.scoreCp ?? null);
+    const badMate = extras?.badMoveMateIn !== undefined ? extras.badMoveMateIn : (badLine?.mateIn ?? null);
+    const badGetsMated = badMate !== null && badMate < 0;
+    if (!badGetsMated && badCp !== null && scoreCp !== null && mateIn === null) {
+      const drop = scoreCp - badCp;
+      if (drop < 150 && badCp > -150) {
+        issues.push({
+          code: 'anti_trap_bad_move_not_punished',
+          severity: 'warn',
+          title: '陷阱错着惩罚力度偏弱',
+          detail: `陷阱着法 ${badMove}（${formatEngineScore(badCp, badMate)}）与最优着 ${engineBestMove || expectedFirstMove}（${formatEngineScore(scoreCp, mateIn)}）仅差 ${drop} cp，建议核对是否构成明确陷阱。`,
+        });
+      }
+    }
+  }
 
   // 5. General divergence warning when bestmove differs and no high issue already explained it.
+  const drawAlternativeHolds =
+    drawGoal &&
+    expectedLine &&
+    expectedLine.mateIn === null &&
+    expectedLine.scoreCp >= -80 &&
+    (scoreCp === null || scoreCp - expectedLine.scoreCp <= 50);
+
   if (
     engineBestMove &&
     expectedFirstMove &&
     !expectedIsBest &&
+    !drawAlternativeHolds &&
     issues.length === 0
   ) {
     issues.push({
@@ -428,8 +566,11 @@ export function evaluateSearchOutcome(
   // 7. Weak advantage check for tactic / endgame puzzles when engine sees no clear edge.
   if (
     !mateGoal &&
+    !drawGoal &&
+    !gauntletAntiTrap &&
     puzzle.kind !== 'opening' &&
     puzzle.kind !== 'anti_trap' &&
+    puzzle.kind !== 'blindfold' &&
     mateIn === null &&
     scoreCp !== null &&
     scoreCp < 90 &&
@@ -799,9 +940,70 @@ class WasmAuditClient {
     puzzle: AuditPuzzleTarget,
     budget: AuditSearchBudget = SINGLE_AUDIT_BUDGET,
   ): Promise<PuzzleAuditReport> {
+    if (isBlindfoldReadTarget(puzzle)) {
+      return {
+        itemKey: puzzle.itemKey,
+        title: puzzle.title,
+        severity: 'pass',
+        issues: [],
+        expectedFirstMove: normalizeIccs(puzzle.solutionIccs[0]),
+        engineBestMove: null,
+        scoreCp: null,
+        mateIn: null,
+        secondMove: null,
+        secondScoreCp: null,
+        secondMateIn: null,
+        depth: 0,
+        elapsedMs: 0,
+        nnue: this.status.nnueLoaded,
+      };
+    }
+
     try {
-      const res = await this.searchFen(puzzle.fen, budget);
-      return evaluateSearchOutcome(puzzle, res);
+      let targetFen = puzzle.fen;
+      if (puzzle.kind === 'blindfold' && Array.isArray(puzzle.meta?.sequenceIccs)) {
+        const seq = puzzle.meta.sequenceIccs.filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
+        if (seq.length > 0) {
+          const derived = applyIccsSequenceToFen(puzzle.fen, seq);
+          if (derived) targetFen = derived;
+        }
+      }
+
+      const res = await this.searchFen(targetFen, budget);
+
+      let extras: EvaluateSearchExtras | undefined;
+      const badMove = getAntiTrapBadMove(puzzle);
+      if (badMove) {
+        const lines = Array.isArray(res.lines) ? res.lines : [];
+        const existingBadLine = lines.find((l) => getLineFirstMove(l) === badMove);
+        if (existingBadLine) {
+          extras = {
+            badMoveScoreCp: existingBadLine.scoreCp,
+            badMoveMateIn: existingBadLine.mateIn,
+          };
+        } else {
+          const afterBadFen = applyIccsSequenceToFen(targetFen, [badMove]);
+          if (afterBadFen) {
+            const badBudget: AuditSearchBudget = {
+              depth: Math.max(6, budget.depth - 2),
+              movetimeMs: Math.min(budget.movetimeMs, 600),
+              nodes: Math.min(budget.nodes, 80000),
+              multipv: 1,
+              skill: budget.skill,
+            };
+            const badRes = await this.searchFen(afterBadFen, badBudget);
+            const badLine1 = Array.isArray(badRes.lines) ? badRes.lines[0] : undefined;
+            const oppCp = typeof badLine1?.scoreCp === 'number' ? badLine1.scoreCp : (badRes.scoreCp ?? null);
+            const oppMate = badLine1?.mateIn ?? badRes.mateIn ?? null;
+            extras = {
+              badMoveScoreCp: oppCp !== null ? -oppCp : null,
+              badMoveMateIn: oppMate !== null ? -oppMate : null,
+            };
+          }
+        }
+      }
+
+      return evaluateSearchOutcome(puzzle, res, extras);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return {

@@ -13,7 +13,6 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
-  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -275,7 +274,6 @@ export function SinglePuzzleAuditCard({
   running,
   report,
   onRerun,
-  onApplyEngineFirstMove,
 }: SinglePuzzleAuditCardProps) {
   if (status.phase !== 'ready') {
     return null;
@@ -289,11 +287,6 @@ export function SinglePuzzleAuditCard({
         : report.severity === 'high'
           ? 'border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)]'
           : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-
-  const canAdoptBestMove =
-    Boolean(report?.engineBestMove) &&
-    report?.engineBestMove !== report?.expectedFirstMove &&
-    Boolean(onApplyEngineFirstMove);
 
   return (
     <div className={`rounded-lg border px-3 py-2.5 text-[12px] space-y-2 ${toneCls}`}>
@@ -324,16 +317,6 @@ export function SinglePuzzleAuditCard({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {canAdoptBestMove && report?.engineBestMove && (
-            <button
-              type="button"
-              onClick={() => onApplyEngineFirstMove?.(report.engineBestMove!)}
-              className="inline-flex items-center gap-1 rounded-md border border-current/30 bg-[var(--xq-bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] cursor-pointer"
-            >
-              <Wand2 className="h-3 w-3" />
-              <span>首着改为 {report.engineBestMove}</span>
-            </button>
-          )}
           <button
             type="button"
             disabled={running}
@@ -411,7 +394,6 @@ export function BatchAuditSummaryBox({
   onDismiss,
   bulkActions,
   onExcludeItem,
-  onApplyEngineFirstMove,
   onEditItem,
   onDeleteItem,
 }: BatchAuditSummaryBoxProps) {
@@ -496,10 +478,10 @@ export function BatchAuditSummaryBox({
         </div>
       )}
 
-      {!running && bulkActions && bulkActions.length > 0 && (
+      {!running && bulkActions && bulkActions.filter((a) => a.key !== 'apply-all-first-moves').length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--xq-border)]">
           <span className="text-[11px] text-[var(--xq-text-muted)] mr-1">快捷处理：</span>
-          {bulkActions.map((act) => {
+          {bulkActions.filter((a) => a.key !== 'apply-all-first-moves').map((act) => {
             const toneCls =
               act.tone === 'danger'
                 ? 'border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)] hover:brightness-105'
@@ -531,11 +513,6 @@ export function BatchAuditSummaryBox({
       {displayList.length > 0 && !(filter === 'all' && highCount === 0 && warnCount === 0) && (
         <div className="max-h-[260px] overflow-y-auto divide-y divide-[var(--xq-border)] rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]">
           {displayList.slice(0, 80).map((r) => {
-            const canFixFirstMove =
-              !running &&
-              Boolean(onApplyEngineFirstMove) &&
-              Boolean(r.engineBestMove) &&
-              r.engineBestMove !== r.expectedFirstMove;
             return (
               <div key={r.itemKey} className="px-2.5 py-2 space-y-1 text-[11px]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -559,17 +536,6 @@ export function BatchAuditSummaryBox({
                       正解 {r.expectedFirstMove || '—'} · 引擎 {r.engineBestMove || '—'}（
                       {formatEngineScore(r.scoreCp, r.mateIn)}）
                     </span>
-                    {canFixFirstMove && r.engineBestMove && (
-                      <button
-                        type="button"
-                        onClick={() => onApplyEngineFirstMove?.(r.itemKey, r.engineBestMove!)}
-                        className="inline-flex items-center gap-0.5 rounded border border-[var(--xq-accent)]/40 bg-[var(--xq-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--xq-accent)] hover:brightness-105 cursor-pointer"
-                        title={`将首着改为引擎推荐着法 ${r.engineBestMove}`}
-                      >
-                        <Wand2 className="h-2.5 w-2.5" />
-                        <span>改首着 {r.engineBestMove}</span>
-                      </button>
-                    )}
                     {!running && onExcludeItem && (
                       <button
                         type="button"
