@@ -58,6 +58,7 @@ import {
   SinglePuzzleAuditCard,
   WasmAuditBar,
   useWasmEngineStatus,
+  type BatchAuditBulkAction,
 } from './WasmAuditBar';
 import { XiangqiMiniBoard } from './XiangqiMiniBoard';
 
@@ -192,7 +193,7 @@ function parseTrainingPuzzleJson(raw: string): UpsertTrainingPuzzleInput[] | nul
             'zh-CN': {
               title: String(rawItem.title || ''),
               meta: zhMeta,
-              status: 'published',
+              status: 'verified',
             },
           },
           accessTier: rawItem.accessTier === 'pro' ? 'pro' : 'free',
@@ -221,7 +222,7 @@ function parseTrainingPuzzleJson(raw: string): UpsertTrainingPuzzleInput[] | nul
           target.translations[loc] = {
             title: String(rawItem.title || ''),
             meta: locMeta,
-            status: 'published',
+            status: 'verified',
           };
         }
       }
@@ -431,6 +432,22 @@ export function TrainingPuzzlesPanel({
     highCount: number;
   } | null>(null);
   const batchAuditAbortRef = useRef(false);
+
+  // Batch delete
+  const [batchDeleteTargets, setBatchDeleteTargets] = useState<TrainingPuzzleItem[] | null>(null);
+  const [batchDeleting, setBatchDeleting] = useState(false);
+
+  // Historical library deep audit
+  const [historyAuditing, setHistoryAuditing] = useState(false);
+  const [historyAuditDone, setHistoryAuditDone] = useState(0);
+  const [historyAuditTotal, setHistoryAuditTotal] = useState(0);
+  const [historyAuditReports, setHistoryAuditReports] = useState<PuzzleAuditReport[]>([]);
+  const historyAuditAbortRef = useRef(false);
+
+  const historyAuditByKey = useMemo(
+    () => new Map(historyAuditReports.map((r) => [r.itemKey, r])),
+    [historyAuditReports],
+  );
 
   const [singleAuditRunning, setSingleAuditRunning] = useState(false);
   const [singleAuditReport, setSingleAuditReport] = useState<PuzzleAuditReport | null>(null);
@@ -1123,6 +1140,217 @@ export function TrainingPuzzlesPanel({
     void wasmAuditClient.abortActiveSearch();
   };
 
+  const handleExcludeImportKeys = (keysToExclude: Set<string>, reasonLabel: string) => {
+    if (keysToExclude.size === 0) return;
+    const list = parseInputOrNotify();
+    if (!list) return;
+    const remaining = list.filter((it) => !keysToExclude.has(it.itemKey));
+    const removedCount = list.length - remaining.length;
+    if (removedCount === 0) return;
+    setJsonText(remaining.length > 0 ? JSON.stringify({ items: remaining }, null, 2) : '');
+    setPreviewResult(null);
+    setBatchAuditReports((prev) => prev.filter((r) => !keysToExclude.has(r.itemKey)));
+    setPendingHighRiskImport(null);
+    onNotify(
+      remaining.length > 0
+        ? `已剔除 ${removedCount} 道${reasonLabel}，剩余 ${remaining.length} 题待导入`
+        : `已剔除全部 ${removedCount} 道${reasonLabel}，当前待导入列表为空`,
+      'info',
+    );
+  };
+
+  const handleApplyImportEngineFirstMove = async (itemKey: string, bestMove: string) => {
+    const list = parseInputOrNotify();
+    if (!list) return;
+    let targetItem: UpsertTrainingPuzzleInput | null = null;
+    const updated = list.map((it) => {
+      if (it.itemKey !== itemKey) return it;
+      const nextMoves = [bestMove, ...(it.solutionIccs || []).slice(1)];
+      const nextItem = { ...it, solutionIccs: nextMoves };
+      targetItem = nextItem;
+      return nextItem;
+    });
+    if (!targetItem) return;
+    setJsonText(JSON.stringify({ items: updated }, null, 2));
+    setPreviewResult(null);
+    setPendingHighRiskImport(null);
+    onNotify(`已将「${itemKey}」首着修改为 ${bestMove}`, 'success');
+    if (wasmStatus.phase === 'ready') {
+      const recheck = targetItem as UpsertTrainingPuzzleInput;
+      try {
+        const nextReport = await wasmAuditClient.auditPuzzle(
+          {
+            itemKey: recheck.itemKey,
+            title: recheck.title || recheck.translations?.['zh-CN']?.title || recheck.itemKey,
+            kind: recheck.kind,
+            fen: recheck.fen,
+            solutionIccs: recheck.solutionIccs,
+            meta: recheck.meta,
+          },
+          BATCH_AUDIT_BUDGET,
+        );
+        setBatchAuditReports((prev) =>
+          prev.map((r) => (r.itemKey === itemKey ? nextReport : r)),
+        );
+      } catch {
+        // Keep existing report if re-audit fails
+      }
+    }
+  };
+
+  const handleApplyAllImportEngineFirstMoves = async () => {
+    const list = parseInputOrNotify();
+    if (!list) return;
+    const fixMap = new Map<string, string>();
+    for (const r of batchAuditReports) {
+      if (r.severity !== 'pass' && r.engineBestMove && r.engineBestMove !== r.expectedFirstMove) {
+        fixMap.set(r.itemKey, r.engineBestMove);
+      }
+    }
+    if (fixMap.size === 0) return;
+    const updated = list.map((it) => {
+      const bm = fixMap.get(it.itemKey);
+      if (!bm) return it;
+      return { ...it, solutionIccs: [bm, ...(it.solutionIccs || []).slice(1)] };
+    });
+    setJsonText(JSON.stringify({ items: updated }, null, 2));
+    setPreviewResult(null);
+    setPendingHighRiskImport(null);
+    onNotify(`已批量采纳 ${fixMap.size} 题的引擎推荐首着，正在重新深度质检…`, 'info');
+    if (wasmStatus.phase === 'ready') {
+      await runBatchAuditForList(updated);
+    } else {
+      setBatchAuditReports([]);
+    }
+  };
+
+  const handleImportOnlyPassed = async () => {
+    const list = parseInputOrNotify();
+    if (!list) return;
+    const passKeys = new Set(
+      batchAuditReports.filter((r) => r.severity === 'pass').map((r) => r.itemKey),
+    );
+    const passedList = list.filter((it) => passKeys.has(it.itemKey));
+    if (passedList.length === 0) {
+      onNotify('当前没有质检通过的题目可导入', 'warning');
+      return;
+    }
+    await executeConfirmImport(passedList);
+  };
+
+  const handleRunHistoryAudit = async (targets: TrainingPuzzleItem[]) => {
+    if (wasmStatus.phase !== 'ready') {
+      onNotify('深度质检引擎尚未就绪，请稍候或在批量导入面板「高级」中检查引擎状态', 'warning');
+      return;
+    }
+    if (targets.length === 0) {
+      onNotify('当前没有可质检的历史题目', 'warning');
+      return;
+    }
+    historyAuditAbortRef.current = false;
+    setHistoryAuditing(true);
+    setHistoryAuditDone(0);
+    setHistoryAuditTotal(targets.length);
+    setHistoryAuditReports([]);
+    const collected: PuzzleAuditReport[] = [];
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        if (historyAuditAbortRef.current) {
+          onNotify(`已停止历史题库质检（已完成 ${collected.length}/${targets.length} 题）`, 'info');
+          return;
+        }
+        const it = targets[i];
+        const report = await wasmAuditClient.auditPuzzle(
+          {
+            itemKey: it.itemKey,
+            title: getPuzzleDisplayTitle(it),
+            kind: it.kind,
+            fen: it.fen,
+            solutionIccs: it.solutionIccs,
+            meta: it.meta,
+          },
+          BATCH_AUDIT_BUDGET,
+        );
+        if (historyAuditAbortRef.current) {
+          onNotify(`已停止历史题库质检（已完成 ${collected.length}/${targets.length} 题）`, 'info');
+          return;
+        }
+        collected.push(report);
+        setHistoryAuditDone(i + 1);
+        setHistoryAuditReports([...collected]);
+      }
+      const highCount = collected.filter((r) => r.severity === 'high').length;
+      const warnCount = collected.filter((r) => r.severity === 'warn').length;
+      if (highCount === 0 && warnCount === 0) {
+        onNotify(`历史题库深度质检通过：全部 ${collected.length} 题未发现明显异常`, 'success');
+      } else {
+        onNotify(
+          `历史题库深度质检完成：高危 ${highCount} 题、预警 ${warnCount} 题（共 ${collected.length} 题），可直接勾选、编辑或批量删除`,
+          highCount > 0 ? 'warning' : 'info',
+        );
+      }
+    } finally {
+      setHistoryAuditing(false);
+    }
+  };
+
+  const handleAbortHistoryAudit = () => {
+    historyAuditAbortRef.current = true;
+    void wasmAuditClient.abortActiveSearch();
+  };
+
+  const openBatchDeleteSelected = () => {
+    const targets = items.filter((it) => selectedKeys.has(it.itemKey));
+    if (targets.length === 0) return;
+    setBatchDeleteTargets(targets);
+  };
+
+  const handleConfirmBatchDelete = async () => {
+    if (!batchDeleteTargets || batchDeleteTargets.length === 0) return;
+    setBatchDeleting(true);
+    const deletedKeys = new Set<string>();
+    let failedCount = 0;
+    try {
+      const queue = [...batchDeleteTargets];
+      const concurrency = 5;
+      const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+        while (queue.length > 0) {
+          const item = queue.shift();
+          if (!item) break;
+          try {
+            await api.deleteTrainingPuzzle(item.itemKey, true);
+            deletedKeys.add(item.itemKey);
+          } catch {
+            failedCount += 1;
+          }
+        }
+      });
+      await Promise.all(workers);
+
+      if (deletedKeys.size > 0) {
+        setSelectedKeys((prev) => {
+          const next = new Set(prev);
+          for (const k of deletedKeys) next.delete(k);
+          return next;
+        });
+        setHistoryAuditReports((prev) => prev.filter((r) => !deletedKeys.has(r.itemKey)));
+        await onReload();
+        onDataMutated();
+      }
+      if (failedCount === 0) {
+        onNotify(`已批量物理删除 ${deletedKeys.size} 道题目`, 'success');
+      } else {
+        onNotify(
+          `批量删除完成：成功 ${deletedKeys.size} 题，失败 ${failedCount} 题`,
+          deletedKeys.size > 0 ? 'warning' : 'error',
+        );
+      }
+      setBatchDeleteTargets(null);
+    } finally {
+      setBatchDeleting(false);
+    }
+  };
+
   const executeConfirmImport = async (list: UpsertTrainingPuzzleInput[]) => {
     setImporting(true);
     try {
@@ -1216,6 +1444,7 @@ export function TrainingPuzzlesPanel({
         next.delete(deleteTarget.itemKey);
         return next;
       });
+      setHistoryAuditReports((prev) => prev.filter((r) => r.itemKey !== deleteTarget.itemKey));
       await onReload();
       onDataMutated();
     } catch (err) {
@@ -1234,6 +1463,90 @@ export function TrainingPuzzlesPanel({
     [editMovesText],
   );
 
+  const importHighReports = batchAuditReports.filter((r) => r.severity === 'high');
+  const importWarnReports = batchAuditReports.filter((r) => r.severity === 'warn');
+  const importPassCount = batchAuditReports.filter((r) => r.severity === 'pass').length;
+  const importFixableCount = batchAuditReports.filter(
+    (r) => r.severity !== 'pass' && r.engineBestMove && r.engineBestMove !== r.expectedFirstMove,
+  ).length;
+
+  const importAuditBulkActions: BatchAuditBulkAction[] = [];
+  if (!batchAuditing && batchAuditReports.length > 0) {
+    if (importHighReports.length > 0) {
+      importAuditBulkActions.push({
+        key: 'exclude-high',
+        label: `一键剔除高危题 (${importHighReports.length})`,
+        tone: 'danger',
+        onClick: () =>
+          handleExcludeImportKeys(
+            new Set(importHighReports.map((r) => r.itemKey)),
+            '高危题目',
+          ),
+      });
+    }
+    if (importHighReports.length + importWarnReports.length > 0 && importPassCount > 0) {
+      importAuditBulkActions.push({
+        key: 'keep-pass-only',
+        label: `仅保留通过题 (${importPassCount})`,
+        tone: 'primary',
+        onClick: () =>
+          handleExcludeImportKeys(
+            new Set(
+              batchAuditReports.filter((r) => r.severity !== 'pass').map((r) => r.itemKey),
+            ),
+            '异常题目',
+          ),
+      });
+    }
+    if (importFixableCount > 0) {
+      importAuditBulkActions.push({
+        key: 'apply-all-first-moves',
+        label: `批量采纳引擎首着 (${importFixableCount})`,
+        tone: 'neutral',
+        onClick: () => void handleApplyAllImportEngineFirstMoves(),
+      });
+    }
+  }
+
+  const historyHighReports = historyAuditReports.filter((r) => r.severity === 'high');
+  const historyFlaggedReports = historyAuditReports.filter((r) => r.severity !== 'pass');
+  const historyAuditBulkActions: BatchAuditBulkAction[] = [];
+  if (!historyAuditing && historyAuditReports.length > 0) {
+    if (historyHighReports.length > 0) {
+      historyAuditBulkActions.push({
+        key: 'delete-history-high',
+        label: `批量删除高危题 (${historyHighReports.length})`,
+        tone: 'danger',
+        disabled: batchDeleting,
+        onClick: () => {
+          const highKeySet = new Set(historyHighReports.map((r) => r.itemKey));
+          const targets = items.filter((it) => highKeySet.has(it.itemKey));
+          if (targets.length > 0) setBatchDeleteTargets(targets);
+        },
+      });
+      historyAuditBulkActions.push({
+        key: 'select-history-high',
+        label: `勾选全部高危 (${historyHighReports.length})`,
+        tone: 'neutral',
+        onClick: () => {
+          setSelectedKeys(new Set(historyHighReports.map((r) => r.itemKey)));
+          onNotify(`已勾选 ${historyHighReports.length} 道高危题目`, 'info');
+        },
+      });
+    }
+    if (historyFlaggedReports.length > 0) {
+      historyAuditBulkActions.push({
+        key: 'select-history-flagged',
+        label: `勾选全部异常 (${historyFlaggedReports.length})`,
+        tone: 'neutral',
+        onClick: () => {
+          setSelectedKeys(new Set(historyFlaggedReports.map((r) => r.itemKey)));
+          onNotify(`已勾选 ${historyFlaggedReports.length} 道异常题目`, 'info');
+        },
+      });
+    }
+  }
+
   return (
     <div className="space-y-4">
       <section className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 space-y-3.5">
@@ -1247,6 +1560,36 @@ export function TrainingPuzzlesPanel({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={items.length === 0 || batchAuditing}
+              onClick={() => {
+                if (historyAuditing) {
+                  handleAbortHistoryAudit();
+                  return;
+                }
+                const targets =
+                  selectedKeys.size > 0
+                    ? items.filter((it) => selectedKeys.has(it.itemKey))
+                    : filteredItems;
+                void handleRunHistoryAudit(targets);
+              }}
+              title={
+                wasmStatus.phase === 'ready'
+                  ? '对当前筛选结果或已勾选的历史题目执行浏览器 WASM 深度质检'
+                  : '等待深度质检引擎就绪'
+              }
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[12px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] disabled:opacity-40 whitespace-nowrap cursor-pointer"
+            >
+              <Cpu className="h-3.5 w-3.5 text-[var(--xq-accent)]" />
+              <span>
+                {historyAuditing
+                  ? `停止质检 (${historyAuditDone}/${historyAuditTotal})`
+                  : selectedKeys.size > 0
+                    ? `深度质检已选 (${selectedKeys.size})`
+                    : `深度质检题库 (${filteredItems.length})`}
+              </span>
+            </button>
             <button
               type="button"
               disabled={items.length === 0}
@@ -1469,11 +1812,32 @@ export function TrainingPuzzlesPanel({
               </button>
               <button
                 type="button"
-                disabled={batchBusy}
+                disabled={batchBusy || batchDeleting}
                 onClick={() => void handleBatchUpdate({ isActive: false }, '停用')}
                 className="rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-2.5 py-1 font-medium text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] cursor-pointer disabled:opacity-50"
               >
                 批量停用
+              </button>
+              <button
+                type="button"
+                disabled={batchBusy || batchDeleting || historyAuditing}
+                onClick={() => {
+                  const targets = items.filter((it) => selectedKeys.has(it.itemKey));
+                  void handleRunHistoryAudit(targets);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--xq-accent)]/40 bg-[var(--xq-bg-surface)] px-2.5 py-1 font-medium text-[var(--xq-accent)] hover:brightness-105 cursor-pointer disabled:opacity-50"
+              >
+                <Cpu className="h-3 w-3" />
+                <span>深度质检已选</span>
+              </button>
+              <button
+                type="button"
+                disabled={batchBusy || batchDeleting}
+                onClick={openBatchDeleteSelected}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--xq-crimson)]/45 bg-[var(--xq-crimson-soft)] px-2.5 py-1 font-medium text-[var(--xq-crimson)] hover:brightness-105 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>批量删除 ({selectedKeys.size})</span>
               </button>
               <button
                 type="button"
@@ -1576,11 +1940,15 @@ export function TrainingPuzzlesPanel({
             )}
 
             <BatchAuditSummaryBox
+              title="导入前深度质检"
               running={batchAuditing}
               doneCount={batchAuditDone}
               totalCount={batchAuditTotal}
               reports={batchAuditReports}
               onAbort={handleAbortBatchAudit}
+              bulkActions={importAuditBulkActions}
+              onExcludeItem={(key) => handleExcludeImportKeys(new Set([key]), '问题题目')}
+              onApplyEngineFirstMove={(key, move) => void handleApplyImportEngineFirstMove(key, move)}
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1621,6 +1989,20 @@ export function TrainingPuzzlesPanel({
                   <Cpu className="h-3.5 w-3.5" />
                   <span>{batchAuditing ? `深度质检中 (${batchAuditDone}/${batchAuditTotal})…` : '引擎深度质检（MultiPV）'}</span>
                 </button>
+                {!batchAuditing &&
+                  batchAuditReports.length > 0 &&
+                  importHighReports.length + importWarnReports.length > 0 &&
+                  importPassCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={importing || previewing || batchAuditing}
+                      onClick={() => void handleImportOnlyPassed()}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--xq-jade)]/50 bg-[var(--xq-jade-soft)] px-3 py-1.5 text-[12px] font-medium text-[var(--xq-jade)] hover:brightness-105 disabled:opacity-50 cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>仅导入通过题 ({importPassCount})</span>
+                    </button>
+                  )}
                 <button
                   type="button"
                   disabled={importing || previewing || batchAuditing}
@@ -1635,6 +2017,27 @@ export function TrainingPuzzlesPanel({
           </div>
         )}
       </section>
+
+      {(historyAuditing || historyAuditReports.length > 0) && (
+        <BatchAuditSummaryBox
+          title="历史题库深度质检"
+          running={historyAuditing}
+          doneCount={historyAuditDone}
+          totalCount={historyAuditTotal}
+          reports={historyAuditReports}
+          onAbort={handleAbortHistoryAudit}
+          onDismiss={() => setHistoryAuditReports([])}
+          bulkActions={historyAuditBulkActions}
+          onEditItem={(itemKey) => {
+            const target = items.find((it) => it.itemKey === itemKey);
+            if (target) openEditor(target);
+          }}
+          onDeleteItem={(itemKey) => {
+            const target = items.find((it) => it.itemKey === itemKey);
+            if (target) setDeleteTarget(target);
+          }}
+        />
+      )}
 
       <section className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] overflow-hidden">
         {loading ? (
@@ -1709,7 +2112,35 @@ export function TrainingPuzzlesPanel({
                           />
                         </td>
                         <td className="px-3 py-3">
-                          <div className="font-medium text-[var(--xq-text-primary)]">{getPuzzleDisplayTitle(item)}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-[var(--xq-text-primary)]">{getPuzzleDisplayTitle(item)}</span>
+                            {(() => {
+                              const auditRep = historyAuditByKey.get(item.itemKey);
+                              if (!auditRep) return null;
+                              const tip =
+                                auditRep.issues.length > 0
+                                  ? auditRep.issues.map((x) => `${x.title}：${x.detail}`).join('；')
+                                  : `引擎首推 ${auditRep.engineBestMove || '—'}，未发现异常`;
+                              return (
+                                <span
+                                  title={tip}
+                                  className={`inline-flex items-center rounded px-1.5 py-0 text-[10px] font-semibold leading-4 ${
+                                    auditRep.severity === 'high'
+                                      ? 'bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)]'
+                                      : auditRep.severity === 'warn'
+                                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                        : 'bg-[var(--xq-jade-soft)] text-[var(--xq-jade)]'
+                                  }`}
+                                >
+                                  {auditRep.severity === 'high'
+                                    ? '质检高危'
+                                    : auditRep.severity === 'warn'
+                                      ? '质检预警'
+                                      : '质检通过'}
+                                </span>
+                              );
+                            })()}
+                          </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                             <span className="font-mono text-[11px] text-[var(--xq-text-muted)]">{item.itemKey}</span>
                             {TARGET_LOCALES.map((loc) => {
@@ -2412,11 +2843,37 @@ export function TrainingPuzzlesPanel({
       />
 
       <ConfirmDialog
+        open={Boolean(batchDeleteTargets && batchDeleteTargets.length > 0)}
+        title={`批量物理删除 ${batchDeleteTargets?.length ?? 0} 道专项训练题`}
+        description={
+          batchDeleteTargets
+            ? `确认从数据库永久删除这 ${batchDeleteTargets.length} 道题目吗？此操作不可恢复。`
+            : ''
+        }
+        impacts={[
+          ...(batchDeleteTargets || [])
+            .slice(0, 5)
+            .map((it) => `${it.itemKey} · ${getPuzzleDisplayTitle(it)}`),
+          ...(batchDeleteTargets && batchDeleteTargets.length > 5
+            ? [`…… 以及其余 ${batchDeleteTargets.length - 5} 道题目`]
+            : []),
+          '物理删除适合清理质检高危或误导入的脏数据；操作将逐条写入安全审计日志。',
+        ]}
+        danger
+        confirmLabel={`确认永久删除 (${batchDeleteTargets?.length ?? 0})`}
+        loading={batchDeleting}
+        onCancel={() => {
+          if (!batchDeleting) setBatchDeleteTargets(null);
+        }}
+        onConfirm={() => void handleConfirmBatchDelete()}
+      />
+
+      <ConfirmDialog
         open={Boolean(pendingHighRiskImport)}
         title="小批量深度质检发现高危题目，确认仍要导入？"
         description={
           pendingHighRiskImport
-            ? `共检测到 ${pendingHighRiskImport.highCount} 道高危题目（可能存在漏算、错着或陷阱反向）。建议先点击取消并对照上方质检报告修正。`
+            ? `共检测到 ${pendingHighRiskImport.highCount} 道高危题目（可能存在漏算、错着或陷阱反向）。建议点击取消，直接在上方质检报告里点「一键剔除高危题」、「仅保留通过题」或逐题「不导入 / 改首着」。`
             : ''
         }
         impacts={[

@@ -8,11 +8,13 @@ import {
   Cpu,
   FolderOpen,
   Link2,
+  Pencil,
   RefreshCw,
   SlidersHorizontal,
   Square,
   Trash2,
   Wand2,
+  X,
 } from 'lucide-react';
 import {
   formatEngineScore,
@@ -136,7 +138,7 @@ export function WasmAuditBar({ compact = false, onNotify }: WasmAuditBarProps) {
             </span>
           )}
           {status.phase === 'error' && status.error && (
-            <span className="text-[11px] text-[var(--xq-crimson)] truncate max-w-[320px]">
+            <span className="text-[11px] text-[var(--xq-crimson)] truncate max-w-[320px]" title={status.error}>
               {status.error}
             </span>
           )}
@@ -376,20 +378,42 @@ export function SinglePuzzleAuditCard({
   );
 }
 
+export interface BatchAuditBulkAction {
+  key: string;
+  label: string;
+  tone?: 'primary' | 'danger' | 'neutral';
+  disabled?: boolean;
+  onClick: () => void;
+}
+
 interface BatchAuditSummaryBoxProps {
+  title?: string;
   running: boolean;
   doneCount: number;
   totalCount: number;
   reports: PuzzleAuditReport[];
   onAbort: () => void;
+  onDismiss?: () => void;
+  bulkActions?: BatchAuditBulkAction[];
+  onExcludeItem?: (itemKey: string) => void;
+  onApplyEngineFirstMove?: (itemKey: string, bestMove: string) => void;
+  onEditItem?: (itemKey: string) => void;
+  onDeleteItem?: (itemKey: string) => void;
 }
 
 export function BatchAuditSummaryBox({
+  title = '引擎深度质检',
   running,
   doneCount,
   totalCount,
   reports,
   onAbort,
+  onDismiss,
+  bulkActions,
+  onExcludeItem,
+  onApplyEngineFirstMove,
+  onEditItem,
+  onDeleteItem,
 }: BatchAuditSummaryBoxProps) {
   const [filter, setFilter] = useState<'all' | AuditSeverity>('all');
 
@@ -410,8 +434,8 @@ export function BatchAuditSummaryBox({
           <Cpu className="h-4 w-4 text-[var(--xq-accent)] shrink-0" />
           <span>
             {running
-              ? `引擎深度质检进行中：${doneCount} / ${totalCount} 题（${pct}%）`
-              : `引擎深度质检完成：共 ${reports.length} 题 · 高危 ${highCount} · 预警 ${warnCount} · 通过 ${passCount}`}
+              ? `${title}进行中：${doneCount} / ${totalCount} 题（${pct}%）`
+              : `${title}完成：共 ${reports.length} 题 · 高危 ${highCount} · 预警 ${warnCount} · 通过 ${passCount}`}
           </span>
         </div>
 
@@ -448,6 +472,16 @@ export function BatchAuditSummaryBox({
                   {label}
                 </button>
               ))}
+              {onDismiss && (
+                <button
+                  type="button"
+                  onClick={onDismiss}
+                  title="关闭质检报告"
+                  className="ml-1 rounded-md p-1 text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -462,50 +496,128 @@ export function BatchAuditSummaryBox({
         </div>
       )}
 
+      {!running && bulkActions && bulkActions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--xq-border)]">
+          <span className="text-[11px] text-[var(--xq-text-muted)] mr-1">快捷处理：</span>
+          {bulkActions.map((act) => {
+            const toneCls =
+              act.tone === 'danger'
+                ? 'border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)] hover:brightness-105'
+                : act.tone === 'primary'
+                  ? 'border-[var(--xq-accent)]/40 bg-[var(--xq-accent-soft)] text-[var(--xq-accent)] hover:brightness-105'
+                  : 'border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)]';
+            return (
+              <button
+                key={act.key}
+                type="button"
+                disabled={act.disabled}
+                onClick={act.onClick}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium disabled:opacity-50 cursor-pointer ${toneCls}`}
+              >
+                {act.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {!running && highCount === 0 && warnCount === 0 && reports.length > 0 && filter === 'all' && (
         <div className="flex items-center gap-1.5 text-[11px] text-[var(--xq-jade)]">
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-          <span>全部 {reports.length} 题未检测到一步杀漏算、错着或明显多解，可放心导入。</span>
+          <span>全部 {reports.length} 题未检测到一步杀漏算、错着或明显多解。</span>
         </div>
       )}
 
       {displayList.length > 0 && !(filter === 'all' && highCount === 0 && warnCount === 0) && (
-        <div className="max-h-[220px] overflow-y-auto divide-y divide-[var(--xq-border)] rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]">
-          {displayList.slice(0, 50).map((r) => (
-            <div key={r.itemKey} className="px-2.5 py-2 space-y-1 text-[11px]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                      r.severity === 'high'
-                        ? 'bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)]'
-                        : r.severity === 'warn'
-                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                          : 'bg-[var(--xq-jade-soft)] text-[var(--xq-jade)]'
-                    }`}
-                  >
-                    {r.severity === 'high' ? '高危' : r.severity === 'warn' ? '预警' : '通过'}
-                  </span>
-                  <span className="font-mono text-[var(--xq-text-primary)]">{r.itemKey}</span>
-                  <span className="text-[var(--xq-text-secondary)] truncate">{r.title}</span>
+        <div className="max-h-[260px] overflow-y-auto divide-y divide-[var(--xq-border)] rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)]">
+          {displayList.slice(0, 80).map((r) => {
+            const canFixFirstMove =
+              !running &&
+              Boolean(onApplyEngineFirstMove) &&
+              Boolean(r.engineBestMove) &&
+              r.engineBestMove !== r.expectedFirstMove;
+            return (
+              <div key={r.itemKey} className="px-2.5 py-2 space-y-1 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${
+                        r.severity === 'high'
+                          ? 'bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)]'
+                          : r.severity === 'warn'
+                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            : 'bg-[var(--xq-jade-soft)] text-[var(--xq-jade)]'
+                      }`}
+                    >
+                      {r.severity === 'high' ? '高危' : r.severity === 'warn' ? '预警' : '通过'}
+                    </span>
+                    <span className="font-mono text-[var(--xq-text-primary)]">{r.itemKey}</span>
+                    <span className="text-[var(--xq-text-secondary)] truncate">{r.title}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-[10px] text-[var(--xq-text-muted)]">
+                      正解 {r.expectedFirstMove || '—'} · 引擎 {r.engineBestMove || '—'}（
+                      {formatEngineScore(r.scoreCp, r.mateIn)}）
+                    </span>
+                    {canFixFirstMove && r.engineBestMove && (
+                      <button
+                        type="button"
+                        onClick={() => onApplyEngineFirstMove?.(r.itemKey, r.engineBestMove!)}
+                        className="inline-flex items-center gap-0.5 rounded border border-[var(--xq-accent)]/40 bg-[var(--xq-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--xq-accent)] hover:brightness-105 cursor-pointer"
+                        title={`将首着改为引擎推荐着法 ${r.engineBestMove}`}
+                      >
+                        <Wand2 className="h-2.5 w-2.5" />
+                        <span>改首着 {r.engineBestMove}</span>
+                      </button>
+                    )}
+                    {!running && onExcludeItem && (
+                      <button
+                        type="button"
+                        onClick={() => onExcludeItem(r.itemKey)}
+                        className="inline-flex items-center gap-0.5 rounded border border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--xq-crimson)] hover:brightness-105 cursor-pointer"
+                        title="从本次待导入 JSON 中剔除此题"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                        <span>不导入</span>
+                      </button>
+                    )}
+                    {!running && onEditItem && (
+                      <button
+                        type="button"
+                        onClick={() => onEditItem(r.itemKey)}
+                        className="inline-flex items-center gap-0.5 rounded border border-[var(--xq-border-strong)] bg-[var(--xq-bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] cursor-pointer"
+                        title="打开编辑器修正此题"
+                      >
+                        <Pencil className="h-2.5 w-2.5" />
+                        <span>编辑</span>
+                      </button>
+                    )}
+                    {!running && onDeleteItem && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteItem(r.itemKey)}
+                        className="inline-flex items-center gap-0.5 rounded border border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--xq-crimson)] hover:brightness-105 cursor-pointer"
+                        title="删除此历史题目"
+                      >
+                        <Trash2 className="h-2.5 w-2.5" />
+                        <span>删除</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <span className="font-mono text-[10px] text-[var(--xq-text-muted)]">
-                  正解 {r.expectedFirstMove || '—'} · 引擎 {r.engineBestMove || '—'}（
-                  {formatEngineScore(r.scoreCp, r.mateIn)}）
-                </span>
+                {r.issues.length > 0 && (
+                  <ul className="list-disc pl-4 text-[var(--xq-text-secondary)] space-y-0.5">
+                    {r.issues.map((issue, idx) => (
+                      <li key={`${r.itemKey}-${issue.code}-${idx}`}>
+                        <span className="font-medium text-[var(--xq-text-primary)]">{issue.title}：</span>
+                        {issue.detail}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
-              {r.issues.length > 0 && (
-                <ul className="list-disc pl-4 text-[var(--xq-text-secondary)] space-y-0.5">
-                  {r.issues.map((issue, idx) => (
-                    <li key={`${r.itemKey}-${issue.code}-${idx}`}>
-                      <span className="font-medium text-[var(--xq-text-primary)]">{issue.title}：</span>
-                      {issue.detail}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
