@@ -3,10 +3,13 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
   FolderOpen,
   Link2,
   RefreshCw,
+  SlidersHorizontal,
   Square,
   Trash2,
   Wand2,
@@ -47,6 +50,7 @@ export function WasmAuditBar({ compact = false, onNotify }: WasmAuditBarProps) {
   const status = useWasmEngineStatus();
   const wasmInputRef = useRef<HTMLInputElement | null>(null);
   const nnueInputRef = useRef<HTMLInputElement | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [showUrlLoader, setShowUrlLoader] = useState(false);
   const [urlKind, setUrlKind] = useState<'wasm' | 'nnue'>('wasm');
   const [urlText, setUrlText] = useState('');
@@ -113,12 +117,12 @@ export function WasmAuditBar({ compact = false, onNotify }: WasmAuditBarProps) {
           >
             <Cpu className="h-3 w-3 shrink-0" />
             {status.phase === 'ready'
-              ? `WASM 引擎就绪 · ${status.nnueLoaded ? 'NNUE' : 'HCE'}`
+              ? `深度质检引擎就绪 · ${status.nnueLoaded ? 'NNUE' : 'HCE'}`
               : status.phase === 'loading'
-                ? '正在初始化 WASM 引擎…'
+                ? '正在加载深度质检引擎…'
                 : status.phase === 'error'
-                  ? 'WASM 引擎异常'
-                  : '浏览器深度质检未启用（可选）'}
+                  ? '深度质检引擎异常'
+                  : '深度质检引擎未就绪'}
           </span>
           {status.phase === 'ready' && status.wasmName && !compact && (
             <span className="text-[11px] text-[var(--xq-text-muted)] truncate max-w-[260px]">
@@ -128,7 +132,7 @@ export function WasmAuditBar({ compact = false, onNotify }: WasmAuditBarProps) {
           )}
           {status.phase === 'idle' && !compact && (
             <span className="text-[11px] text-[var(--xq-text-muted)]">
-              不加载不影响正常上传；载入一次 .wasm 后自动缓存于本地浏览器
+              未检测到预置引擎，可点右侧「高级」手动载入，不影响正常上传
             </span>
           )}
           {status.phase === 'error' && status.error && (
@@ -138,93 +142,118 @@ export function WasmAuditBar({ compact = false, onNotify }: WasmAuditBarProps) {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <input
-            ref={wasmInputRef}
-            type="file"
-            accept=".wasm,application/wasm"
-            className="hidden"
-            onChange={(e) => {
-              void handlePickWasm(e.target.files?.[0] ?? null);
-              e.target.value = '';
-            }}
-          />
-          <input
-            ref={nnueInputRef}
-            type="file"
-            accept=".xqnn,.nnue,.bin"
-            className="hidden"
-            onChange={(e) => {
-              void handlePickNnue(e.target.files?.[0] ?? null);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => wasmInputRef.current?.click()}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] cursor-pointer"
-          >
-            <FolderOpen className="h-3 w-3" />
-            <span>{status.phase === 'ready' ? '更换 .wasm' : '载入 .wasm'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => nnueInputRef.current?.click()}
-            title="可选：加载 .xqnn 权重可提升残局与复杂战术评分准确度"
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] cursor-pointer"
-          >
-            <span>{status.nnueLoaded ? '更换 .xqnn' : '+ .xqnn（可选）'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowUrlLoader((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] cursor-pointer"
-          >
-            <Link2 className="h-3 w-3" />
-            <span>URL</span>
-          </button>
-          {(status.phase === 'ready' || status.wasmName) && (
-            <button
-              type="button"
-              onClick={() => void handleClear()}
-              title="清除浏览器缓存的 WASM 与权重"
-              className="inline-flex items-center rounded-md border border-[var(--xq-border)] p-1 text-[var(--xq-text-muted)] hover:border-[var(--xq-crimson)] hover:text-[var(--xq-crimson)] cursor-pointer"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setShowAdvanced((prev) => {
+              if (prev) setShowUrlLoader(false);
+              return !prev;
+            });
+          }}
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+        >
+          <SlidersHorizontal className="h-3 w-3" />
+          <span>高级</span>
+          {showAdvanced ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+        </button>
       </div>
 
-      {showUrlLoader && (
-        <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-[var(--xq-border)]">
-          <select
-            value={urlKind}
-            onChange={(e) => setUrlKind(e.target.value as 'wasm' | 'nnue')}
-            className="rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2 py-1 text-[11px] text-[var(--xq-text-primary)]"
-          >
-            <option value="wasm">.wasm 引擎</option>
-            <option value="nnue">.xqnn 权重</option>
-          </select>
-          <input
-            type="url"
-            value={urlText}
-            onChange={(e) => setUrlText(e.target.value)}
-            placeholder={
-              urlKind === 'wasm'
-                ? '输入 xiangqix_engine.wasm 的 HTTPS 地址（需支持 CORS）'
-                : '输入 .xqnn 权重文件的 HTTPS 地址（需支持 CORS）'
-            }
-            className="flex-1 min-w-[220px] rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 py-1 text-[11px] font-mono text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
-          />
-          <button
-            type="button"
-            disabled={urlBusy || !urlText.trim()}
-            onClick={() => void handleFetchUrl()}
-            className="rounded-md bg-[var(--xq-accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--xq-accent-fg)] disabled:opacity-50 cursor-pointer"
-          >
-            {urlBusy ? '拉取中…' : '拉取并缓存'}
-          </button>
+      {showAdvanced && (
+        <div className="space-y-2 pt-2 border-t border-[var(--xq-border)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-[var(--xq-text-muted)]">
+              默认自动加载预置引擎与 NNUE 权重，仅在本地调试或更换版本时需手动操作
+            </span>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                ref={wasmInputRef}
+                type="file"
+                accept=".wasm,application/wasm"
+                className="hidden"
+                onChange={(e) => {
+                  void handlePickWasm(e.target.files?.[0] ?? null);
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={nnueInputRef}
+                type="file"
+                accept=".xqnn,.nnue,.bin"
+                className="hidden"
+                onChange={(e) => {
+                  void handlePickNnue(e.target.files?.[0] ?? null);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => wasmInputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--xq-text-primary)] hover:border-[var(--xq-accent)] cursor-pointer"
+              >
+                <FolderOpen className="h-3 w-3" />
+                <span>{status.phase === 'ready' ? '更换 .wasm' : '载入 .wasm'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => nnueInputRef.current?.click()}
+                title="可选：加载 .xqnn 权重可提升残局与复杂战术评分准确度"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+              >
+                <span>{status.nnueLoaded ? '更换 .xqnn' : '+ .xqnn（可选）'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUrlLoader((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+              >
+                <Link2 className="h-3 w-3" />
+                <span>URL</span>
+              </button>
+              {(status.phase === 'ready' || status.wasmName) && (
+                <button
+                  type="button"
+                  onClick={() => void handleClear()}
+                  title="清除浏览器缓存的 WASM 与权重"
+                  className="inline-flex items-center rounded-md border border-[var(--xq-border)] p-1 text-[var(--xq-text-muted)] hover:border-[var(--xq-crimson)] hover:text-[var(--xq-crimson)] cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {showUrlLoader && (
+            <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-[var(--xq-border)]">
+              <select
+                value={urlKind}
+                onChange={(e) => setUrlKind(e.target.value as 'wasm' | 'nnue')}
+                className="rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2 py-1 text-[11px] text-[var(--xq-text-primary)]"
+              >
+                <option value="wasm">.wasm 引擎</option>
+                <option value="nnue">.xqnn 权重</option>
+              </select>
+              <input
+                type="url"
+                value={urlText}
+                onChange={(e) => setUrlText(e.target.value)}
+                placeholder={
+                  urlKind === 'wasm'
+                    ? '输入 xiangqix_engine.wasm 的 HTTPS 地址（需支持 CORS）'
+                    : '输入 .xqnn 权重文件的 HTTPS 地址（需支持 CORS）'
+                }
+                className="flex-1 min-w-[220px] rounded-md border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-2.5 py-1 text-[11px] font-mono text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={urlBusy || !urlText.trim()}
+                onClick={() => void handleFetchUrl()}
+                className="rounded-md bg-[var(--xq-accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--xq-accent-fg)] disabled:opacity-50 cursor-pointer"
+              >
+                {urlBusy ? '拉取中…' : '拉取并缓存'}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
