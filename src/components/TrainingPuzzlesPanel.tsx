@@ -12,6 +12,7 @@ import {
   Pause,
   Pencil,
   Play,
+  Plus,
   Search,
   ShieldCheck,
   Sparkles,
@@ -84,7 +85,27 @@ const KIND_META: Record<TrainingPuzzleKind, { label: string; badgeClass: string 
     label: '每日精选',
     badgeClass: 'text-[var(--xq-text-secondary)] bg-[var(--xq-bg-elevated)] border-[var(--xq-border-strong)]',
   },
+  gauntlet: {
+    label: '破阵图',
+    badgeClass: 'text-[var(--xq-amber)] bg-[var(--xq-amber-soft)] border-[var(--xq-amber)]/40',
+  },
 };
+
+const GAUNTLET_REALM_OPTIONS = [
+  { key: 'realm_1_qi', label: '第一境 · 炼气（初窥门径）', order: 1, minElo: 0 },
+  { key: 'realm_2_foundation', label: '第二境 · 筑基（稳守阵脚）', order: 2, minElo: 800 },
+  { key: 'realm_3_core', label: '第三境 · 结丹（杀机初成）', order: 3, minElo: 1100 },
+  { key: 'realm_4_nascent', label: '第四境 · 元婴（中局化境）', order: 4, minElo: 1350 },
+  { key: 'realm_5_deity', label: '第五境 · 化神（纵横楚汉）', order: 5, minElo: 1550 },
+] as const;
+
+const GAUNTLET_SLOT_OPTIONS = [
+  { key: 'anti_trap', label: '避坑关 (anti_trap)' },
+  { key: 'tactic', label: '杀法关 (tactic)' },
+  { key: 'endgame', label: '残局关 (endgame)' },
+  { key: 'nemesis', label: '心魔关 (nemesis)' },
+  { key: 'boss', label: '镇关关 (boss)' },
+] as const;
 
 const INPUT_CLS =
   'w-full rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[13px] text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none';
@@ -93,9 +114,84 @@ function parseTrainingPuzzleJson(raw: string): UpsertTrainingPuzzleInput[] | nul
   const parsed: unknown = JSON.parse(raw);
   if (Array.isArray(parsed)) return parsed as UpsertTrainingPuzzleInput[];
   if (parsed && typeof parsed === 'object') {
-    const obj = parsed as { items?: unknown; puzzles?: unknown };
+    const obj = parsed as {
+      items?: unknown;
+      puzzles?: unknown;
+      itemsByLocale?: Record<string, Array<Record<string, unknown>>>;
+    };
     if (Array.isArray(obj.items)) return obj.items as UpsertTrainingPuzzleInput[];
     if (Array.isArray(obj.puzzles)) return obj.puzzles as UpsertTrainingPuzzleInput[];
+    // Support 4-locale seed bundle exported by `scripts/export-gauntlet-seed-json.mjs`
+    if (obj.itemsByLocale && typeof obj.itemsByLocale === 'object') {
+      const zhList = obj.itemsByLocale['zh-CN'];
+      if (!Array.isArray(zhList) || zhList.length === 0) return null;
+      const byKey = new Map<string, UpsertTrainingPuzzleInput>();
+      for (const rawItem of zhList) {
+        const itemKey = String(rawItem.itemKey || '').trim();
+        if (!itemKey) continue;
+        const rawMeta =
+          rawItem.meta && typeof rawItem.meta === 'object'
+            ? (rawItem.meta as Record<string, unknown>)
+            : {};
+        const baseMeta: Record<string, unknown> = {};
+        const zhMeta: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(rawMeta)) {
+          if (LOCALIZED_META_KEYS.has(k)) zhMeta[k] = v;
+          else baseMeta[k] = v;
+        }
+        const catLabel = String(rawItem.categoryLabel || zhMeta.badgeLabel || '');
+        if (catLabel) zhMeta.categoryLabel = catLabel;
+        byKey.set(itemKey, {
+          itemKey,
+          kind: (rawItem.kind as TrainingPuzzleKind) || 'gauntlet',
+          title: String(rawItem.title || ''),
+          category: String(rawItem.category || baseMeta.realmKey || ''),
+          categoryLabel: catLabel,
+          difficulty: String(rawItem.difficulty || 'intermediate'),
+          fen: String(rawItem.fen || ''),
+          solutionIccs: Array.isArray(rawItem.solutionIccs)
+            ? rawItem.solutionIccs.map((s) => String(s))
+            : [],
+          meta: baseMeta,
+          translations: {
+            'zh-CN': {
+              title: String(rawItem.title || ''),
+              meta: zhMeta,
+              status: 'published',
+            },
+          },
+          accessTier: rawItem.accessTier === 'pro' ? 'pro' : 'free',
+          packTag: String(rawItem.packTag || ''),
+          sortOrder: typeof rawItem.sortOrder === 'number' ? rawItem.sortOrder : 0,
+          isActive: rawItem.isActive !== false,
+        });
+      }
+      for (const loc of TARGET_LOCALES) {
+        const locList = obj.itemsByLocale[loc];
+        if (!Array.isArray(locList)) continue;
+        for (const rawItem of locList) {
+          const itemKey = String(rawItem.itemKey || '').trim();
+          const target = byKey.get(itemKey);
+          if (!target || !target.translations) continue;
+          const rawMeta =
+            rawItem.meta && typeof rawItem.meta === 'object'
+              ? (rawItem.meta as Record<string, unknown>)
+              : {};
+          const locMeta: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(rawMeta)) {
+            if (LOCALIZED_META_KEYS.has(k)) locMeta[k] = v;
+          }
+          const catLabel = String(rawItem.categoryLabel || locMeta.badgeLabel || '');
+          if (catLabel) locMeta.categoryLabel = catLabel;
+          target.translations[loc] = {
+            title: String(rawItem.title || ''),
+            meta: locMeta,
+            status: 'published',
+          };
+        }
+      }
+      return Array.from(byKey.values());
+    }
   }
   return null;
 }
@@ -104,6 +200,14 @@ const TRAINING_LOCALE_FIELDS: LocaleFieldSpec[] = [
   { key: 'title', label: '题目标题', placeholder: '输入对应语种题目标题', requiredInSource: true },
   { key: 'categoryLabel', label: '分类展示名 (categoryLabel)', placeholder: '如：车杀体系 / Chariot Mates' },
   { key: 'drillHint', label: '练习提示 / 要诀 (drillHint)', placeholder: '选填，输入提示或要诀', multiline: true, rows: 2 },
+];
+
+const GAUNTLET_LOCALE_FIELDS: LocaleFieldSpec[] = [
+  { key: 'title', label: '关卡标题', placeholder: '如：白脸借帅 · 沉底绝杀', requiredInSource: true },
+  { key: 'badgeLabel', label: '关卡标签 (badgeLabel)', placeholder: '如：1步破阵 / 1-Move Mate' },
+  { key: 'hook', label: '阵前引语 (hook)', placeholder: '一句吸引玩家落子的提问或背景' },
+  { key: 'hintDirection', label: '免费提示方向 (hintDirection)', placeholder: '连错 2 次后自动展示的思路引导', multiline: true, rows: 2 },
+  { key: 'takeaway', label: '破阵要诀 (takeaway)', placeholder: '通关后总结的核心棋理', multiline: true, rows: 2 },
 ];
 
 const LOCALIZED_META_KEYS = new Set([
@@ -125,6 +229,13 @@ const LOCALIZED_META_KEYS = new Set([
   'trapSummary',
   'description',
   'promptText',
+  'badgeLabel',
+  'hook',
+  'hintDirection',
+  'takeaway',
+  'realmTitle',
+  'realmSubtitle',
+  'realmStampText',
 ]);
 
 function getPuzzleDisplayTitle(item: TrainingPuzzleItem): string {
@@ -176,7 +287,11 @@ function buildLocaleValuesFromItem(item: TrainingPuzzleItem): Record<LocaleCode,
           ? getPuzzleCategoryLabel(item)
           : '';
     const drillHint = typeof meta?.drillHint === 'string' ? meta.drillHint : loc === 'zh-CN' ? extractHint(item.meta) : '';
-    out[loc] = { title, categoryLabel, drillHint };
+    const badgeLabel = typeof meta?.badgeLabel === 'string' ? meta.badgeLabel : categoryLabel;
+    const hook = typeof meta?.hook === 'string' ? meta.hook : '';
+    const hintDirection = typeof meta?.hintDirection === 'string' ? meta.hintDirection : '';
+    const takeaway = typeof meta?.takeaway === 'string' ? meta.takeaway : '';
+    out[loc] = { title, categoryLabel, drillHint, badgeLabel, hook, hintDirection, takeaway };
   }
   return out;
 }
@@ -285,6 +400,15 @@ export function TrainingPuzzlesPanel({
   const [editActive, setEditActive] = useState(true);
   const [editFen, setEditFen] = useState('');
   const [editMovesText, setEditMovesText] = useState('');
+  const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [editItemKeyInput, setEditItemKeyInput] = useState('');
+  const [editGauntletRealmKey, setEditGauntletRealmKey] = useState('realm_1_qi');
+  const [editGauntletNodeKey, setEditGauntletNodeKey] = useState('');
+  const [editGauntletNodeOrder, setEditGauntletNodeOrder] = useState('1');
+  const [editGauntletSlotType, setEditGauntletSlotType] = useState('tactic');
+  const [editGauntletPieceChar, setEditGauntletPieceChar] = useState('車');
+  const [editGauntletVerifyMode, setEditGauntletVerifyMode] = useState<'mate' | 'tactic'>('mate');
+  const [editGauntletSparringRounds, setEditGauntletSparringRounds] = useState('0');
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -376,7 +500,9 @@ export function TrainingPuzzlesPanel({
   }, [items, editItem]);
 
   const openEditor = (item: TrainingPuzzleItem) => {
+    setIsCreatingNew(false);
     setEditItem(item);
+    setEditItemKeyInput(item.itemKey);
     setEditLocaleValues(buildLocaleValuesFromItem(item));
     setEditKind(item.kind);
     setEditDifficulty(normalizeDifficulty(item.difficulty));
@@ -387,6 +513,46 @@ export function TrainingPuzzlesPanel({
     setEditActive(item.isActive);
     setEditFen(item.fen);
     setEditMovesText(item.solutionIccs.join(' '));
+    const m = item.meta || {};
+    setEditGauntletRealmKey(typeof m.realmKey === 'string' && m.realmKey ? m.realmKey : item.category || 'realm_1_qi');
+    setEditGauntletNodeKey(typeof m.nodeKey === 'string' && m.nodeKey ? m.nodeKey : item.itemKey);
+    setEditGauntletNodeOrder(String(typeof m.nodeOrder === 'number' ? m.nodeOrder : item.sortOrder || 1));
+    setEditGauntletSlotType(typeof m.slotType === 'string' && m.slotType ? m.slotType : 'tactic');
+    setEditGauntletPieceChar(typeof m.pieceChar === 'string' && m.pieceChar ? m.pieceChar : '車');
+    setEditGauntletVerifyMode(m.verifyMode === 'tactic' ? 'tactic' : 'mate');
+    setEditGauntletSparringRounds(String(typeof m.sparringRounds === 'number' ? m.sparringRounds : 0));
+  };
+
+  const openCreateGauntlet = () => {
+    const existingGauntletCount = items.filter((it) => it.kind === 'gauntlet').length;
+    const nextOrder = existingGauntletCount + 1;
+    const draftKey = `g-custom-${nextOrder}`;
+    const draftItem: TrainingPuzzleItem = {
+      itemKey: draftKey,
+      kind: 'gauntlet',
+      title: '',
+      category: 'realm_1_qi',
+      categoryLabel: '1步破阵',
+      difficulty: 'basic',
+      fen: '4ka3/4c4/9/9/9/9/9/1R7/9/3K5 w - - 0 1',
+      solutionIccs: ['b2b9'],
+      meta: {
+        realmKey: 'realm_1_qi',
+        nodeKey: `realm_1_node_${nextOrder}`,
+        nodeOrder: nextOrder,
+        slotType: 'tactic',
+        pieceChar: '車',
+        verifyMode: 'mate',
+        sparringRounds: 0,
+      },
+      accessTier: 'free',
+      packTag: '',
+      sortOrder: nextOrder,
+      isActive: true,
+      version: 0,
+    };
+    openEditor(draftItem);
+    setIsCreatingNew(true);
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -403,11 +569,31 @@ export function TrainingPuzzlesPanel({
     }
     setSavingEdit(true);
     try {
+      const effectiveItemKey = (isCreatingNew ? editItemKeyInput : editItem.itemKey).trim();
+      if (!effectiveItemKey) {
+        onNotify('题目主键 itemKey 不能为空', 'warning');
+        setSavingEdit(false);
+        return;
+      }
       const baseMeta: Record<string, unknown> = {};
       if (editItem.meta) {
         for (const [k, v] of Object.entries(editItem.meta)) {
           if (!LOCALIZED_META_KEYS.has(k)) baseMeta[k] = v;
         }
+      }
+      if (editKind === 'gauntlet') {
+        const realmOpt = GAUNTLET_REALM_OPTIONS.find((r) => r.key === editGauntletRealmKey);
+        baseMeta.realmKey = editGauntletRealmKey;
+        if (realmOpt) {
+          baseMeta.realmOrder = realmOpt.order;
+          baseMeta.realmMinElo = realmOpt.minElo;
+        }
+        baseMeta.nodeKey = editGauntletNodeKey.trim() || effectiveItemKey;
+        baseMeta.nodeOrder = Math.max(1, Number.parseInt(editGauntletNodeOrder, 10) || 1);
+        baseMeta.slotType = editGauntletSlotType;
+        baseMeta.pieceChar = editGauntletPieceChar.trim() || '車';
+        baseMeta.verifyMode = editGauntletVerifyMode;
+        baseMeta.sparringRounds = Math.max(0, Number.parseInt(editGauntletSparringRounds, 10) || 0);
       }
       const translations: Record<string, TrainingPuzzleTranslationDto> = {};
       for (const loc of ALL_LOCALES) {
@@ -421,23 +607,48 @@ export function TrainingPuzzlesPanel({
             if (LOCALIZED_META_KEYS.has(k) && !(k in nextTrMeta)) nextTrMeta[k] = v;
           }
         }
-        const catLabel = (vals.categoryLabel || '').trim();
-        const hint = (vals.drillHint || '').trim();
-        if (catLabel) nextTrMeta.categoryLabel = catLabel;
-        else delete nextTrMeta.categoryLabel;
-        if (hint) nextTrMeta.drillHint = hint;
-        else delete nextTrMeta.drillHint;
+        if (editKind === 'gauntlet') {
+          const badgeLabel = (vals.badgeLabel || '').trim();
+          const hook = (vals.hook || '').trim();
+          const hintDirection = (vals.hintDirection || '').trim();
+          const takeaway = (vals.takeaway || '').trim();
+          if (badgeLabel) {
+            nextTrMeta.badgeLabel = badgeLabel;
+            nextTrMeta.categoryLabel = badgeLabel;
+          } else {
+            delete nextTrMeta.badgeLabel;
+          }
+          if (hook) nextTrMeta.hook = hook;
+          else delete nextTrMeta.hook;
+          if (hintDirection) nextTrMeta.hintDirection = hintDirection;
+          else delete nextTrMeta.hintDirection;
+          if (takeaway) nextTrMeta.takeaway = takeaway;
+          else delete nextTrMeta.takeaway;
+        } else {
+          const catLabel = (vals.categoryLabel || '').trim();
+          const hint = (vals.drillHint || '').trim();
+          if (catLabel) nextTrMeta.categoryLabel = catLabel;
+          else delete nextTrMeta.categoryLabel;
+          if (hint) nextTrMeta.drillHint = hint;
+          else delete nextTrMeta.drillHint;
+        }
         translations[loc] = {
           title,
           meta: nextTrMeta,
         };
       }
+      const effectiveCategory =
+        editKind === 'gauntlet' ? editGauntletRealmKey : editCategory.trim() || editItem.category;
+      const effectiveCategoryLabel =
+        editKind === 'gauntlet'
+          ? (editLocaleValues['zh-CN']?.badgeLabel || '').trim()
+          : (editLocaleValues['zh-CN']?.categoryLabel || '').trim();
       await api.upsertTrainingPuzzle({
-        itemKey: editItem.itemKey,
+        itemKey: effectiveItemKey,
         kind: editKind,
         title: zhTitle,
-        category: editCategory.trim() || editItem.category,
-        categoryLabel: (editLocaleValues['zh-CN']?.categoryLabel || '').trim(),
+        category: effectiveCategory,
+        categoryLabel: effectiveCategoryLabel,
         difficulty: editDifficulty,
         fen: editFen.trim(),
         solutionIccs: moves,
@@ -695,6 +906,14 @@ export function TrainingPuzzlesPanel({
             </button>
             <button
               type="button"
+              onClick={openCreateGauntlet}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-amber)]/50 bg-[var(--xq-amber-soft)] px-3 py-2 text-[13px] font-medium text-[var(--xq-amber)] hover:opacity-90 whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>新建破阵题</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowImporter((v) => !v)}
               className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[var(--xq-accent-bg)] px-3.5 py-2 text-[13px] font-medium text-[var(--xq-accent-fg)] hover:opacity-95 whitespace-nowrap cursor-pointer"
             >
@@ -713,6 +932,7 @@ export function TrainingPuzzlesPanel({
               { key: 'blindfold', label: '盲棋心算' },
               { key: 'anti_trap', label: '反陷阱' },
               { key: 'daily', label: '每日精选' },
+              { key: 'gauntlet', label: '破阵图' },
             ] as const
           ).map((opt) => {
             const active = kindFilter === opt.key;
@@ -1294,16 +1514,36 @@ export function TrainingPuzzlesPanel({
       {/* Single-Puzzle Edit Drawer */}
       <ResponsiveDrawer
         open={Boolean(editItem)}
-        title={editItem ? `编辑训练题 · ${editItem.itemKey}` : '编辑训练题'}
-        subtitle="保存前会经过服务端象棋规则引擎校验 FEN 与着法合法性"
+        title={
+          editItem
+            ? isCreatingNew
+              ? '新建破阵图题目'
+              : `编辑训练题 · ${editItem.itemKey}`
+            : '编辑训练题'
+        }
+        subtitle="保存前会经过服务端象棋规则引擎校验 FEN、着法合法性与破阵图强制将死"
         onClose={() => {
           if (!savingEdit) setEditItem(null);
         }}
       >
         {editItem && (
           <form onSubmit={handleSaveEdit} className="space-y-4 text-[13px]">
+            {isCreatingNew && (
+              <label className="block space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">题目主键 (itemKey)</span>
+                <input
+                  type="text"
+                  required
+                  value={editItemKeyInput}
+                  onChange={(e) => setEditItemKeyInput(e.target.value)}
+                  placeholder="如：g1-6"
+                  className={`${INPUT_CLS} font-mono`}
+                />
+              </label>
+            )}
+
             <LocaleTabsEditor
-              fields={TRAINING_LOCALE_FIELDS}
+              fields={editKind === 'gauntlet' ? GAUNTLET_LOCALE_FIELDS : TRAINING_LOCALE_FIELDS}
               values={editLocaleValues}
               statuses={buildLocaleStatusesFromItem(editItem)}
               onChange={setEditLocaleValues}
@@ -1331,6 +1571,7 @@ export function TrainingPuzzlesPanel({
                   <option value="blindfold">盲棋心算</option>
                   <option value="anti_trap">反陷阱</option>
                   <option value="daily">每日精选</option>
+                  <option value="gauntlet">破阵图</option>
                 </select>
               </label>
 
@@ -1390,6 +1631,100 @@ export function TrainingPuzzlesPanel({
                 />
               </label>
             </div>
+
+            {editKind === 'gauntlet' && (
+              <div className="rounded-xl border border-[var(--xq-amber)]/35 bg-[var(--xq-bg-canvas)] p-3.5 space-y-3">
+                <div className="text-[12px] font-semibold text-[var(--xq-amber)]">
+                  破阵图专属配置（四语共享）
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="space-y-1">
+                    <span className="text-[12px] text-[var(--xq-text-secondary)]">所属境界 (realmKey)</span>
+                    <select
+                      value={editGauntletRealmKey}
+                      onChange={(e) => {
+                        setEditGauntletRealmKey(e.target.value);
+                        setEditCategory(e.target.value);
+                      }}
+                      className={INPUT_CLS}
+                    >
+                      {GAUNTLET_REALM_OPTIONS.map((r) => (
+                        <option key={r.key} value={r.key}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[12px] text-[var(--xq-text-secondary)]">节点进度键 (nodeKey)</span>
+                    <input
+                      type="text"
+                      value={editGauntletNodeKey}
+                      onChange={(e) => setEditGauntletNodeKey(e.target.value)}
+                      placeholder="如：realm_1_node_1"
+                      className={`${INPUT_CLS} font-mono`}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[12px] text-[var(--xq-text-secondary)]">本境关序 (nodeOrder)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={editGauntletNodeOrder}
+                      onChange={(e) => setEditGauntletNodeOrder(e.target.value)}
+                      className={`${INPUT_CLS} font-mono-num`}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[12px] text-[var(--xq-text-secondary)]">关卡类型 (slotType)</span>
+                    <select
+                      value={editGauntletSlotType}
+                      onChange={(e) => setEditGauntletSlotType(e.target.value)}
+                      className={INPUT_CLS}
+                    >
+                      {GAUNTLET_SLOT_OPTIONS.map((s) => (
+                        <option key={s.key} value={s.key}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[12px] text-[var(--xq-text-secondary)]">棋子印字 (pieceChar)</span>
+                    <input
+                      type="text"
+                      maxLength={2}
+                      value={editGauntletPieceChar}
+                      onChange={(e) => setEditGauntletPieceChar(e.target.value)}
+                      placeholder="車 / 馬 / 炮 / 兵 / 象 / 帥"
+                      className={INPUT_CLS}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[12px] text-[var(--xq-text-secondary)]">服务端验题门禁 (verifyMode)</span>
+                    <select
+                      value={editGauntletVerifyMode}
+                      onChange={(e) => setEditGauntletVerifyMode(e.target.value === 'tactic' ? 'tactic' : 'mate')}
+                      className={INPUT_CLS}
+                    >
+                      <option value="mate">mate · 强制将死校验（推荐）</option>
+                      <option value="tactic">tactic · 走法合法校验（避坑/残局）</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[12px] text-[var(--xq-text-secondary)]">正解后 AI 陪练回合 (sparringRounds)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={6}
+                      value={editGauntletSparringRounds}
+                      onChange={(e) => setEditGauntletSparringRounds(e.target.value)}
+                      className={`${INPUT_CLS} font-mono-num`}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
 
             <label className="block space-y-1">
               <span className="text-[12px] text-[var(--xq-text-secondary)]">FEN 局面</span>
