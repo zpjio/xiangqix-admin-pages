@@ -44,6 +44,7 @@ test('endgame draw puzzle passes on 0 cp without weak_tactic_eval warning', () =
   };
   assert.equal(isEndgameDrawPuzzle(puzzle), true);
   const report = evaluateSearchOutcome(puzzle, {
+    ok: true,
     bestmove: 'e2d4',
     scoreCp: 0,
     mateIn: null,
@@ -51,8 +52,8 @@ test('endgame draw puzzle passes on 0 cp without weak_tactic_eval warning', () =
     elapsedMs: 100,
     nnue: true,
     lines: [
-      { multipv: 1, pv: ['e2d4'], scoreCp: 0, mateIn: null },
-      { multipv: 2, pv: ['e2f4'], scoreCp: -260, mateIn: null },
+      { multipv: 1, depth: 10, seldepth: 14, nodes: 10000, pv: ['e2d4'], scoreCp: 0, mateIn: null },
+      { multipv: 2, depth: 10, seldepth: 14, nodes: 10000, pv: ['e2f4'], scoreCp: -260, mateIn: null },
     ],
   });
   assert.equal(report.severity, 'pass');
@@ -69,6 +70,7 @@ test('endgame draw puzzle flags endgame_draw_broken when expected move loses', (
     meta: { goalCode: 'draw' },
   };
   const report = evaluateSearchOutcome(puzzle, {
+    ok: true,
     bestmove: 'e2d4',
     scoreCp: 0,
     mateIn: null,
@@ -76,8 +78,8 @@ test('endgame draw puzzle flags endgame_draw_broken when expected move loses', (
     elapsedMs: 100,
     nnue: true,
     lines: [
-      { multipv: 1, pv: ['e2d4'], scoreCp: 0, mateIn: null },
-      { multipv: 2, pv: ['e2f4'], scoreCp: -220, mateIn: null },
+      { multipv: 1, depth: 10, seldepth: 14, nodes: 10000, pv: ['e2d4'], scoreCp: 0, mateIn: null },
+      { multipv: 2, depth: 10, seldepth: 14, nodes: 10000, pv: ['e2f4'], scoreCp: -220, mateIn: null },
     ],
   });
   assert.equal(report.severity, 'high');
@@ -96,6 +98,7 @@ test('anti_trap warns when badMoveIccs is not meaningfully punished', () => {
   const report = evaluateSearchOutcome(
     puzzle,
     {
+      ok: true,
       bestmove: 'h2e2',
       scoreCp: 60,
       mateIn: null,
@@ -103,8 +106,8 @@ test('anti_trap warns when badMoveIccs is not meaningfully punished', () => {
       elapsedMs: 100,
       nnue: true,
       lines: [
-        { multipv: 1, pv: ['h2e2'], scoreCp: 60, mateIn: null },
-        { multipv: 2, pv: ['b2e2'], scoreCp: 45, mateIn: null },
+        { multipv: 1, depth: 10, seldepth: 14, nodes: 10000, pv: ['h2e2'], scoreCp: 60, mateIn: null },
+        { multipv: 2, depth: 10, seldepth: 14, nodes: 10000, pv: ['b2e2'], scoreCp: 45, mateIn: null },
       ],
     },
     { badMoveScoreCp: 45, badMoveMateIn: null },
@@ -123,6 +126,7 @@ test('gauntlet anti_trap slot skips weak_tactic_eval warning', () => {
     meta: { verifyMode: 'tactic', slotType: 'anti_trap' },
   };
   const report = evaluateSearchOutcome(puzzle, {
+    ok: true,
     bestmove: 'c3c4',
     scoreCp: 65,
     mateIn: null,
@@ -130,8 +134,8 @@ test('gauntlet anti_trap slot skips weak_tactic_eval warning', () => {
     elapsedMs: 100,
     nnue: true,
     lines: [
-      { multipv: 1, pv: ['c3c4'], scoreCp: 65, mateIn: null },
-      { multipv: 2, pv: ['i3i4'], scoreCp: 10, mateIn: null },
+      { multipv: 1, depth: 10, seldepth: 14, nodes: 10000, pv: ['c3c4'], scoreCp: 65, mateIn: null },
+      { multipv: 2, depth: 10, seldepth: 14, nodes: 10000, pv: ['i3i4'], scoreCp: 10, mateIn: null },
     ],
   });
   assert.equal(report.severity, 'pass');
@@ -159,6 +163,7 @@ test('endgame draw puzzle avoids best_move_differs when expected move holds draw
     meta: { goal: 'draw' },
   };
   const report = evaluateSearchOutcome(puzzle, {
+    ok: true,
     bestmove: 'e2d4',
     scoreCp: 0,
     mateIn: null,
@@ -166,8 +171,8 @@ test('endgame draw puzzle avoids best_move_differs when expected move holds draw
     elapsedMs: 100,
     nnue: true,
     lines: [
-      { multipv: 1, pv: ['e2d4'], scoreCp: 0, mateIn: null },
-      { multipv: 2, pv: ['e2f4'], scoreCp: -30, mateIn: null },
+      { multipv: 1, depth: 10, seldepth: 14, nodes: 10000, pv: ['e2d4'], scoreCp: 0, mateIn: null },
+      { multipv: 2, depth: 10, seldepth: 14, nodes: 10000, pv: ['e2f4'], scoreCp: -30, mateIn: null },
     ],
   });
   assert.equal(report.severity, 'pass');
@@ -185,6 +190,7 @@ test('anti_trap passes when badMoveIccs is decisively punished', () => {
   const report = evaluateSearchOutcome(
     puzzle,
     {
+      ok: true,
       bestmove: 'h2e2',
       scoreCp: 60,
       mateIn: null,
@@ -192,7 +198,7 @@ test('anti_trap passes when badMoveIccs is decisively punished', () => {
       elapsedMs: 100,
       nnue: true,
       lines: [
-        { multipv: 1, pv: ['h2e2'], scoreCp: 60, mateIn: null },
+        { multipv: 1, depth: 10, seldepth: 14, nodes: 10000, pv: ['h2e2'], scoreCp: 60, mateIn: null },
       ],
     },
     { badMoveScoreCp: -240, badMoveMateIn: null },
