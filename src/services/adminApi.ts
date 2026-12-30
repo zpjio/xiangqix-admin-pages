@@ -269,6 +269,37 @@ export function setStoredSessionToken(token: string): void {
   }
 }
 
+const VALID_TRANSLATION_STATUSES = new Set<TranslationStatus>([
+  'draft',
+  'machine',
+  'reviewed',
+  'verified',
+]);
+
+function sanitizeTrainingPuzzleInput(item: UpsertTrainingPuzzleInput): UpsertTrainingPuzzleInput {
+  if (!item.translations || typeof item.translations !== 'object') return item;
+  const normalized: NonNullable<UpsertTrainingPuzzleInput['translations']> = {};
+  for (const [loc, tr] of Object.entries(item.translations)) {
+    if (!tr || typeof tr !== 'object') continue;
+    const rawStatus =
+      typeof tr.status === 'string' ? tr.status.trim().toLowerCase() : undefined;
+    const mappedStatus: TranslationStatus | undefined =
+      rawStatus === 'published'
+        ? 'verified'
+        : rawStatus && VALID_TRANSLATION_STATUSES.has(rawStatus as TranslationStatus)
+          ? (rawStatus as TranslationStatus)
+          : undefined;
+    const nextTr = { ...tr };
+    if (mappedStatus) {
+      nextTr.status = mappedStatus;
+    } else {
+      delete nextTr.status;
+    }
+    normalized[loc] = nextTr;
+  }
+  return { ...item, translations: normalized };
+}
+
 const DAILY_PUZZLE_HIT_SOURCES = new Set<DailyPuzzleResolution['hitSource']>([
   'override',
   'pool_rotation',
@@ -320,18 +351,38 @@ export class LiveAdminApiClient implements AdminApiClient {
 
     const res = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
     if (res.status === 204) return undefined as T;
-    const data = await res.json().catch(() => ({}));
+    const rawText = await res.text().catch(() => '');
+    let parsedJson: unknown = undefined;
+    if (rawText) {
+      try {
+        parsedJson = JSON.parse(rawText);
+      } catch {
+        // Non-JSON response (e.g., Axum 422 plain-text deserialization error)
+      }
+    }
+    const errObj =
+      parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)
+        ? (parsedJson as Record<string, unknown>)
+        : {};
 
     if (res.status === 401 && path !== '/v1/admin/login' && path !== '/v1/redeem') {
       setStoredSessionToken('');
-      const msg = data.detail || '会话已过期，请重新登录';
+      const msg =
+        (typeof errObj.detail === 'string' && errObj.detail) || '会话已过期，请重新登录';
       this.onUnauthorized(msg);
       throw new Error(msg);
     }
     if (!res.ok) {
-      throw new Error(data.detail || data.title || `请求失败 (HTTP ${res.status})`);
+      const plainDetail = rawText.trim().slice(0, 300);
+      const msg =
+        (typeof errObj.detail === 'string' && errObj.detail) ||
+        (typeof errObj.title === 'string' && errObj.title) ||
+        (plainDetail
+          ? `请求失败 (HTTP ${res.status}): ${plainDetail}`
+          : `请求失败 (HTTP ${res.status})`);
+      throw new Error(msg);
     }
-    return data as T;
+    return (parsedJson ?? {}) as T;
   }
 
   async login(token: string) {
@@ -739,7 +790,7 @@ export class LiveAdminApiClient implements AdminApiClient {
       '/v1/admin/content/training-puzzles/preview',
       {
         method: 'POST',
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({ items: items.map(sanitizeTrainingPuzzleInput) }),
       },
     );
   }
@@ -749,7 +800,7 @@ export class LiveAdminApiClient implements AdminApiClient {
       '/v1/admin/content/training-puzzles/import',
       {
         method: 'POST',
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({ items: items.map(sanitizeTrainingPuzzleInput) }),
       },
     );
   }
@@ -757,7 +808,7 @@ export class LiveAdminApiClient implements AdminApiClient {
   upsertTrainingPuzzle(item: UpsertTrainingPuzzleInput) {
     return this.request<{ item: TrainingPuzzleItem }>('/v1/admin/content/training-puzzles', {
       method: 'PUT',
-      body: JSON.stringify(item),
+      body: JSON.stringify(sanitizeTrainingPuzzleInput(item)),
     });
   }
 
