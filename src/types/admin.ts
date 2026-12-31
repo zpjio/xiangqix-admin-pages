@@ -69,6 +69,9 @@ export interface PuzzleTranslationDto {
   title: string;
   hint: string;
   sourceLabel: string;
+  badge?: string | null;
+  eggNote?: string | null;
+  stampText?: string | null;
   status?: TranslationStatus | string | null;
   isStale?: boolean | null;
 }
@@ -720,6 +723,14 @@ export type PuzzleDifficulty =
   | '宗师';
 export type PuzzleSideToMove = 'red' | 'black';
 
+export type DailyPuzzleTheme =
+  | 'festival_red'
+  | 'festival_moon'
+  | 'solar_term'
+  | 'classic_egg';
+
+export type DailyPuzzleThemeScope = 'translated_only' | 'all' | 'zh_only';
+
 export interface PuzzlePoolItem {
   id: string;
   title: string;
@@ -734,6 +745,11 @@ export interface PuzzlePoolItem {
   enabled: boolean;
   fingerprint: string;
   createdAt: number;
+  theme?: DailyPuzzleTheme | string | null;
+  themeScope?: DailyPuzzleThemeScope | string | null;
+  badge?: string | null;
+  eggNote?: string | null;
+  stampText?: string | null;
   translations?: Record<string, PuzzleTranslationDto>;
 }
 
@@ -745,6 +761,11 @@ export interface UpdatePuzzlePoolPayload {
   stars?: number;
   hint?: string;
   sourceLabel?: string;
+  theme?: DailyPuzzleTheme | string | null;
+  themeScope?: DailyPuzzleThemeScope | string | null;
+  badge?: string | null;
+  eggNote?: string | null;
+  stampText?: string | null;
   translations?: Record<string, PuzzleTranslationDto>;
 }
 
@@ -758,6 +779,11 @@ export interface ImportPuzzlePoolInputItem {
   solutionIccs: string[];
   hint?: string;
   sourceLabel?: string;
+  theme?: DailyPuzzleTheme | string | null;
+  themeScope?: DailyPuzzleThemeScope | string | null;
+  badge?: string | null;
+  eggNote?: string | null;
+  stampText?: string | null;
 }
 
 export interface ImportPuzzlePoolResponse {
@@ -781,6 +807,11 @@ export interface DailyPuzzleOverride {
   sideToMove: PuzzleSideToMove;
   solutionIccs: string[];
   hint: string;
+  theme?: DailyPuzzleTheme | string | null;
+  themeScope?: DailyPuzzleThemeScope | string | null;
+  badge?: string | null;
+  eggNote?: string | null;
+  stampText?: string | null;
   updatedAt: number;
   translations?: Record<string, PuzzleTranslationDto>;
 }
@@ -797,6 +828,11 @@ export interface UpsertDailyPuzzlePayload {
   sideToMove: PuzzleSideToMove;
   solutionIccs: string[];
   hint: string;
+  theme?: DailyPuzzleTheme | string | null;
+  themeScope?: DailyPuzzleThemeScope | string | null;
+  badge?: string | null;
+  eggNote?: string | null;
+  stampText?: string | null;
   translations?: Record<string, PuzzleTranslationDto>;
 }
 
@@ -818,6 +854,11 @@ export interface DailyPuzzleResolution {
     sideToMove: PuzzleSideToMove;
     solutionIccs: string[];
     hint: string;
+    theme?: DailyPuzzleTheme | string | null;
+    themeScope?: DailyPuzzleThemeScope | string | null;
+    badge?: string | null;
+    eggNote?: string | null;
+    stampText?: string | null;
   };
 }
 
