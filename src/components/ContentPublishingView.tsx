@@ -1081,25 +1081,32 @@ export function ContentPublishingView({
         status: loc === 'zh-CN' ? 'verified' : 'reviewed',
       };
     }
+    const zh = translations['zh-CN'];
+    const title = zh?.title ?? item.title;
+    const hint = zh?.hint ?? item.hint;
+    const sourceLabel = zh?.sourceLabel ?? item.sourceLabel;
+    const badge = zh ? zh.badge ?? null : item.badge ?? null;
+    const stampText = zh ? zh.stampText ?? null : item.stampText ?? null;
+    const eggNote = zh ? zh.eggNote ?? null : item.eggNote ?? null;
     setSavingOverrideI18n(true);
     try {
       await api.upsertDailyPuzzle({
         puzzleDate: item.puzzleDate,
-        title: item.title,
+        title,
         category: item.category,
         difficulty: item.difficulty,
         stars: item.stars,
-        sourceLabel: item.sourceLabel,
+        sourceLabel,
         status: item.status,
         fen: item.fen,
         sideToMove: item.sideToMove,
         solutionIccs: item.solutionIccs,
-        hint: item.hint,
+        hint,
         theme: item.theme ?? null,
         themeScope: item.themeScope ?? 'translated_only',
-        badge: item.badge ?? null,
-        stampText: item.stampText ?? null,
-        eggNote: item.eggNote ?? null,
+        badge,
+        stampText,
+        eggNote,
         translations,
       });
       onNotify(`已保存 ${item.puzzleDate} 插播题四语言文案`, 'success');
