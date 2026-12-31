@@ -45,6 +45,7 @@ import {
   type ContentPackGame,
   type DailyPuzzleOverride,
   type DailyPuzzleResolution,
+  type DailyPuzzleThemeScope,
   type ImportPuzzlePoolInputItem,
   type LocaleCode,
   type PackCategory,
@@ -72,6 +73,11 @@ import {
 } from './LocaleTabsEditor';
 import { MoveCommentsTranslator } from './MoveCommentsTranslator';
 import { SelectDropdown, type SelectOption } from './SelectDropdown';
+import {
+  DAILY_THEME_LABEL,
+  DailyPuzzleFestivalFields,
+  DailyPuzzleOverrideI18nModal,
+} from './DailyPuzzleFestivalFields';
 import { XiangqiMiniBoard } from './XiangqiMiniBoard';
 
 const PACK_I18N_FIELDS: LocaleFieldSpec[] = [
@@ -82,6 +88,9 @@ const PUZZLE_I18N_FIELDS: LocaleFieldSpec[] = [
   { key: 'title', label: '题目名称', placeholder: '如：双车错杀', requiredInSource: true },
   { key: 'sourceLabel', label: '出处 / 专题标签', placeholder: '如：基础杀法 100 题' },
   { key: 'hint', label: '解题思路提示', placeholder: '如：先弃车引离底士，再以重炮绝杀。' },
+  { key: 'badge', label: '节日 / 特辑徽章（选填）', placeholder: '如：中秋特辑 / Mid-Autumn Special' },
+  { key: 'stampText', label: '印章短字（选填，1~2字）', placeholder: '如：春 / 赏 / 彩蛋' },
+  { key: 'eggNote', label: '过关彩蛋寄语（选填）', placeholder: '如：花好月圆，妙手连珠！' },
 ];
 
 type ContentSubView = 'pool' | 'overrides' | 'packs';
@@ -282,6 +291,11 @@ export function ContentPublishingView({
   const [dpFen, setDpFen] = useState('3ak4/4a4/9/2R6/9/9/9/9/3R5/4K4 w - - 0 1');
   const [dpSolutionRaw, setDpSolutionRaw] = useState('c6c9');
   const [dpHint, setDpHint] = useState('');
+  const [dpTheme, setDpTheme] = useState<string>('');
+  const [dpThemeScope, setDpThemeScope] = useState<DailyPuzzleThemeScope>('translated_only');
+  const [dpBadge, setDpBadge] = useState('');
+  const [dpStampText, setDpStampText] = useState('');
+  const [dpEggNote, setDpEggNote] = useState('');
   const [savingOverride, setSavingOverride] = useState(false);
 
   // Content packs filters & creator
@@ -323,6 +337,13 @@ export function ContentPublishingView({
     statuses: Partial<Record<LocaleCode, LocaleMetaStatus>>;
   } | null>(null);
   const [savingPoolI18n, setSavingPoolI18n] = useState(false);
+
+  const [editingOverrideI18n, setEditingOverrideI18n] = useState<{
+    item: DailyPuzzleOverride;
+    values: Record<LocaleCode, LocaleRecordValue>;
+    statuses: Partial<Record<LocaleCode, LocaleMetaStatus>>;
+  } | null>(null);
+  const [savingOverrideI18n, setSavingOverrideI18n] = useState(false);
 
   const [translatingGame, setTranslatingGame] = useState<ContentPackGame | null>(null);
   const [pgnImportText, setPgnImportText] = useState('');
@@ -633,6 +654,11 @@ export function ContentPublishingView({
       setDpTitle('');
       setDpSourceLabel('节日/赛事特辑');
       setDpStatus('published');
+      setDpTheme('');
+      setDpThemeScope('translated_only');
+      setDpBadge('');
+      setDpStampText('');
+      setDpEggNote('');
     }
     setSubView('overrides');
   };
@@ -649,6 +675,15 @@ export function ContentPublishingView({
     setDpFen(rec.fen);
     setDpSolutionRaw(rec.solutionIccs.join(', '));
     setDpHint(rec.hint);
+    setDpTheme(rec.theme || '');
+    setDpThemeScope(
+      rec.themeScope === 'all' || rec.themeScope === 'zh_only'
+        ? rec.themeScope
+        : 'translated_only',
+    );
+    setDpBadge(rec.badge || '');
+    setDpStampText(rec.stampText || '');
+    setDpEggNote(rec.eggNote || '');
     overrideFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
@@ -694,6 +729,11 @@ export function ContentPublishingView({
         sideToMove: dpSideToMove,
         solutionIccs: parsedOverrideSolution,
         hint: dpHint.trim(),
+        theme: dpTheme.trim() ? dpTheme.trim() : null,
+        themeScope: dpThemeScope,
+        badge: dpBadge.trim() ? dpBadge.trim() : null,
+        stampText: dpStampText.trim() ? dpStampText.trim() : null,
+        eggNote: dpEggNote.trim() ? dpEggNote.trim() : null,
       });
       onNotify(`已保存 ${dpDate.trim()} 节日插播覆盖题`, 'success');
       setPreviewDate(dpDate.trim());
@@ -946,6 +986,9 @@ export function ContentPublishingView({
           title: tr.title || '',
           hint: tr.hint || '',
           sourceLabel: tr.sourceLabel || '',
+          badge: tr.badge || '',
+          stampText: tr.stampText || '',
+          eggNote: tr.eggNote || '',
         };
         statuses[loc] = { status: tr.status, isStale: tr.isStale };
       } else if (loc === 'zh-CN') {
@@ -953,6 +996,9 @@ export function ContentPublishingView({
           title: item.title || '',
           hint: item.hint || '',
           sourceLabel: item.sourceLabel || '',
+          badge: item.badge || '',
+          stampText: item.stampText || '',
+          eggNote: item.eggNote || '',
         };
       }
     }
@@ -969,6 +1015,9 @@ export function ContentPublishingView({
         title: rec.title.trim(),
         hint: (rec.hint || '').trim(),
         sourceLabel: (rec.sourceLabel || '').trim(),
+        badge: (rec.badge || '').trim() || null,
+        stampText: (rec.stampText || '').trim() || null,
+        eggNote: (rec.eggNote || '').trim() || null,
         status: loc === 'zh-CN' ? 'verified' : 'reviewed',
       };
     }
@@ -983,6 +1032,84 @@ export function ContentPublishingView({
       onNotify(err instanceof Error ? err.message : '保存残局多语言失败', 'error');
     } finally {
       setSavingPoolI18n(false);
+    }
+  };
+
+  const openOverrideI18nModal = (item: DailyPuzzleOverride) => {
+    const values = createEmptyLocaleValues(PUZZLE_I18N_FIELDS);
+    const statuses: Partial<Record<LocaleCode, LocaleMetaStatus>> = {};
+    for (const loc of ALL_LOCALES) {
+      const tr = item.translations?.[loc];
+      if (tr) {
+        values[loc] = {
+          title: tr.title || '',
+          hint: tr.hint || '',
+          sourceLabel: tr.sourceLabel || '',
+          badge: tr.badge || '',
+          stampText: tr.stampText || '',
+          eggNote: tr.eggNote || '',
+        };
+        statuses[loc] = { status: tr.status, isStale: tr.isStale };
+      } else if (loc === 'zh-CN') {
+        values[loc] = {
+          title: item.title || '',
+          hint: item.hint || '',
+          sourceLabel: item.sourceLabel || '',
+          badge: item.badge || '',
+          stampText: item.stampText || '',
+          eggNote: item.eggNote || '',
+        };
+      }
+    }
+    setEditingOverrideI18n({ item, values, statuses });
+  };
+
+  const handleSaveOverrideI18n = async () => {
+    if (!editingOverrideI18n || savingOverrideI18n) return;
+    const item = editingOverrideI18n.item;
+    const translations: Record<string, PuzzleTranslationDto> = {};
+    for (const loc of ALL_LOCALES) {
+      const rec = editingOverrideI18n.values[loc];
+      if (!rec?.title?.trim()) continue;
+      translations[loc] = {
+        title: rec.title.trim(),
+        hint: (rec.hint || '').trim(),
+        sourceLabel: (rec.sourceLabel || '').trim(),
+        badge: (rec.badge || '').trim() || null,
+        stampText: (rec.stampText || '').trim() || null,
+        eggNote: (rec.eggNote || '').trim() || null,
+        status: loc === 'zh-CN' ? 'verified' : 'reviewed',
+      };
+    }
+    setSavingOverrideI18n(true);
+    try {
+      await api.upsertDailyPuzzle({
+        puzzleDate: item.puzzleDate,
+        title: item.title,
+        category: item.category,
+        difficulty: item.difficulty,
+        stars: item.stars,
+        sourceLabel: item.sourceLabel,
+        status: item.status,
+        fen: item.fen,
+        sideToMove: item.sideToMove,
+        solutionIccs: item.solutionIccs,
+        hint: item.hint,
+        theme: item.theme ?? null,
+        themeScope: item.themeScope ?? 'translated_only',
+        badge: item.badge ?? null,
+        stampText: item.stampText ?? null,
+        eggNote: item.eggNote ?? null,
+        translations,
+      });
+      onNotify(`已保存 ${item.puzzleDate} 插播题四语言文案`, 'success');
+      setEditingOverrideI18n(null);
+      await loadAll();
+      onDataMutated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '保存插播题多语言失败', 'error');
+    } finally {
+      setSavingOverrideI18n(false);
     }
   };
 
@@ -1932,6 +2059,19 @@ export function ContentPublishingView({
                 </div>
               </div>
 
+              <DailyPuzzleFestivalFields
+                theme={dpTheme}
+                themeScope={dpThemeScope}
+                badge={dpBadge}
+                stampText={dpStampText}
+                eggNote={dpEggNote}
+                onThemeChange={setDpTheme}
+                onThemeScopeChange={setDpThemeScope}
+                onBadgeChange={setDpBadge}
+                onStampTextChange={setDpStampText}
+                onEggNoteChange={setDpEggNote}
+              />
+
               {/* Inline FEN & move validation feedback + actions */}
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-[var(--xq-border)] pt-3.5">
                 <div className="flex items-center gap-2 text-[12px]">
@@ -2030,9 +2170,21 @@ export function ContentPublishingView({
                           <td className="font-mono-num py-3 pl-5 pr-3 font-medium text-[var(--xq-text-primary)] whitespace-nowrap">
                             {rec.puzzleDate}
                           </td>
-                          <td className="px-3 py-3 max-w-[260px]">
-                            <div className="font-medium text-[var(--xq-text-primary)] truncate">
-                              {rec.title}
+                          <td className="px-3 py-3 max-w-[280px]">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-medium text-[var(--xq-text-primary)] truncate">
+                                {rec.title}
+                              </span>
+                              {rec.theme && (
+                                <span className="shrink-0 rounded bg-[var(--xq-amber)]/15 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--xq-amber)]">
+                                  {DAILY_THEME_LABEL[rec.theme] || rec.theme}
+                                </span>
+                              )}
+                              {rec.badge && (
+                                <span className="shrink-0 rounded border border-[var(--xq-border)] px-1.5 py-0.5 text-[10.5px] text-[var(--xq-text-secondary)]">
+                                  {rec.badge}
+                                </span>
+                              )}
                             </div>
                             <div className="text-[12px] text-[var(--xq-text-muted)] truncate mt-0.5">
                               {PUZZLE_CATEGORY_LABEL[rec.category]} · {rec.difficulty} {rec.stars}星 ·{' '}
@@ -2073,6 +2225,14 @@ export function ContentPublishingView({
                               </button>
                               <button
                                 type="button"
+                                onClick={() => openOverrideI18nModal(rec)}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] whitespace-nowrap"
+                              >
+                                <Languages className="h-3.5 w-3.5" />
+                                多语言
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => fillOverrideFormFromRecord(rec)}
                                 className="inline-flex min-h-[32px] items-center rounded-md border border-[var(--xq-border)] px-2.5 text-[12px] text-[var(--xq-text-secondary)] hover:text-[var(--xq-text-primary)] whitespace-nowrap"
                               >
@@ -2103,8 +2263,20 @@ export function ContentPublishingView({
                           <div className="font-mono-num text-[12px] font-semibold text-[var(--xq-amber)]">
                             {rec.puzzleDate}
                           </div>
-                          <div className="mt-0.5 text-[14px] font-semibold text-[var(--xq-text-primary)]">
-                            {rec.title}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[14px] font-semibold text-[var(--xq-text-primary)]">
+                              {rec.title}
+                            </span>
+                            {rec.theme && (
+                              <span className="rounded bg-[var(--xq-amber)]/15 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--xq-amber)]">
+                                {DAILY_THEME_LABEL[rec.theme] || rec.theme}
+                              </span>
+                            )}
+                            {rec.badge && (
+                              <span className="rounded border border-[var(--xq-border)] px-1.5 py-0.5 text-[10.5px] text-[var(--xq-text-secondary)]">
+                                {rec.badge}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[12px] text-[var(--xq-text-muted)] mt-0.5">
                             {PUZZLE_CATEGORY_LABEL[rec.category]} · {rec.difficulty} {rec.stars}星
@@ -2136,6 +2308,14 @@ export function ContentPublishingView({
                         >
                           <Eye className="h-4 w-4" />
                           推演
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openOverrideI18nModal(rec)}
+                          className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[var(--xq-border)] text-[13px] font-medium text-[var(--xq-text-secondary)] whitespace-nowrap"
+                        >
+                          <Languages className="h-4 w-4" />
+                          多语言
                         </button>
                         <button
                           type="button"
@@ -3128,6 +3308,27 @@ export function ContentPublishingView({
             </div>
           </div>
         </div>
+      )}
+
+      {editingOverrideI18n && (
+        <DailyPuzzleOverrideI18nModal
+          item={editingOverrideI18n.item}
+          fields={PUZZLE_I18N_FIELDS}
+          values={editingOverrideI18n.values}
+          statuses={editingOverrideI18n.statuses}
+          saving={savingOverrideI18n}
+          api={api}
+          onChange={(values) =>
+            setEditingOverrideI18n((prev) => (prev ? { ...prev, values } : null))
+          }
+          onClose={() => setEditingOverrideI18n(null)}
+          onSave={() => void handleSaveOverrideI18n()}
+          onNotify={onNotify}
+          onAfterRemoteAction={async () => {
+            await loadAll();
+            setEditingOverrideI18n(null);
+          }}
+        />
       )}
 
       {/* ==================== MOVE COMMENTS TRANSLATOR MODAL ==================== */}
