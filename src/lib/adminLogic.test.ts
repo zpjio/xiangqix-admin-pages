@@ -265,6 +265,11 @@ test('resolveDailyPuzzleForDate implements 2-tier priority (holiday override > d
       solutionIccs: ['c1e1'],
       hint: '重炮杀',
       sourceLabel: '国庆特辑',
+      theme: 'festival_red' as const,
+      themeScope: 'translated_only' as const,
+      badge: '国庆特辑',
+      stampText: '庆',
+      eggNote: '山河锦绣，妙手连珠。',
       status: 'published' as const,
       updatedAt: 3000,
     },
@@ -289,6 +294,11 @@ test('resolveDailyPuzzleForDate implements 2-tier priority (holiday override > d
   const hitOverride = resolveDailyPuzzleForDate('2026-10-01', pool, overrides);
   assert.equal(hitOverride.hitSource, 'override');
   assert.equal(hitOverride.puzzle.title, '国庆特别插播题');
+  assert.equal(hitOverride.puzzle.theme, 'festival_red');
+  assert.equal(hitOverride.puzzle.themeScope, 'translated_only');
+  assert.equal(hitOverride.puzzle.badge, '国庆特辑');
+  assert.equal(hitOverride.puzzle.stampText, '庆');
+  assert.equal(hitOverride.puzzle.eggNote, '山河锦绣，妙手连珠。');
 
   // 2. Draft override on 2026-10-02 is ignored; falls through to deterministic pool rotation
   const hitOct2 = resolveDailyPuzzleForDate('2026-10-02', pool, overrides);
