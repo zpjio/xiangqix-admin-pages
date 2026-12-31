@@ -105,14 +105,18 @@ const KIND_META: Record<TrainingPuzzleKind, { label: string; badgeClass: string 
     label: '破阵图',
     badgeClass: 'text-[var(--xq-amber)] bg-[var(--xq-amber-soft)] border-[var(--xq-amber)]/40',
   },
+  assessment: {
+    label: '棋力评测',
+    badgeClass: 'text-[var(--xq-jade)] bg-[var(--xq-jade-soft)] border-[var(--xq-jade)]/40',
+  },
 };
 
 const GAUNTLET_REALM_OPTIONS = [
   { key: 'realm_1_qi', shortLabel: '一境·炼气', label: '第一境 · 炼气（初窥门径）', order: 1, minElo: 0 },
   { key: 'realm_2_foundation', shortLabel: '二境·筑基', label: '第二境 · 筑基（稳守阵脚）', order: 2, minElo: 1150 },
-  { key: 'realm_3_core', shortLabel: '三境·结丹', label: '第三境 · 结丹（杀机初成）', order: 3, minElo: 1300 },
-  { key: 'realm_4_nascent', shortLabel: '四境·元婴', label: '第四境 · 元婴（中局化境）', order: 4, minElo: 1450 },
-  { key: 'realm_5_deity', shortLabel: '五境·化神', label: '第五境 · 化神（纵横楚汉）', order: 5, minElo: 1650 },
+  { key: 'realm_3_core', shortLabel: '三境·结丹', label: '第三境 · 结丹（杀机初成）', order: 3, minElo: 1320 },
+  { key: 'realm_4_nascent', shortLabel: '四境·元婴', label: '第四境 · 元婴（中局化境）', order: 4, minElo: 1520 },
+  { key: 'realm_5_deity', shortLabel: '五境·化神', label: '第五境 · 化神（纵横楚汉）', order: 5, minElo: 1800 },
 ] as const;
 
 function getGauntletRealmKey(item: TrainingPuzzleItem): string {
@@ -480,7 +484,81 @@ export function TrainingPuzzlesPanel({
   const [editGauntletPieceChar, setEditGauntletPieceChar] = useState('車');
   const [editGauntletVerifyMode, setEditGauntletVerifyMode] = useState<'mate' | 'tactic'>('mate');
   const [editGauntletSparringRounds, setEditGauntletSparringRounds] = useState('0');
+  const [editAcceptedFirstMove, setEditAcceptedFirstMove] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Server-side deep audit, diversity report & user issue reports queue
+  const [serverReauditing, setServerReauditing] = useState(false);
+  const [diversityReport, setDiversityReport] = useState<import('../types/admin').GauntletDiversityReport | null>(null);
+  const [showReportsQueue, setShowReportsQueue] = useState(false);
+  const [puzzleReports, setPuzzleReports] = useState<import('../types/admin').PuzzleQualityReportItem[]>([]);
+  const [loadingReports, setLoadingReports] = useState(false);
+
+  const handleServerReaudit = async () => {
+    setServerReauditing(true);
+    try {
+      const res = await api.reauditTrainingPuzzles({
+        kind: kindFilter === 'all' ? undefined : kindFilter,
+        quarantineFailed: false,
+      });
+      if (res.gauntletDiversity) setDiversityReport(res.gauntletDiversity);
+      onNotify(
+        `服务端重审完成：通过 ${res.passCount} / 预警 ${res.warnCount} / 高危 ${res.highCount}（NNUE: ${res.nnueLoaded ? res.nnueFingerprint || '已加载' : '未配置'}）`,
+        res.highCount > 0 ? 'warning' : 'success',
+      );
+      await onReload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '服务端重审失败', 'error');
+    } finally {
+      setServerReauditing(false);
+    }
+  };
+
+  const handleToggleDiversityReport = async () => {
+    if (diversityReport) {
+      setDiversityReport(null);
+      return;
+    }
+    try {
+      const rep = await api.getGauntletDiversityReport();
+      setDiversityReport(rep);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '获取破阵图多样性体检失败', 'error');
+    }
+  };
+
+  const handleLoadReports = async () => {
+    setLoadingReports(true);
+    try {
+      const res = await api.getPuzzleQualityReports('open');
+      setPuzzleReports(res.reports || []);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '加载错题举报队列失败', 'error');
+    } finally {
+      setLoadingReports(false);
+    }
+  };
+
+  const handleResolveReport = async (
+    reportId: string,
+    action: 'resolve' | 'dismiss' | 'deactivate',
+  ) => {
+    try {
+      const res = await api.resolvePuzzleQualityReport(reportId, action);
+      onNotify(
+        action === 'deactivate'
+          ? `已下架熔断（tombstone=${res.deactivated ? '生效' : '未找到题目'}）`
+          : action === 'dismiss'
+            ? '已忽略该举报'
+            : '已标记为已处理',
+        'success',
+      );
+      await handleLoadReports();
+      if (action === 'deactivate') await onReload();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '处理举报失败', 'error');
+    }
+  };
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TrainingPuzzleItem | null>(null);
@@ -664,6 +742,10 @@ export function TrainingPuzzlesPanel({
     setEditGauntletPieceChar(typeof m.pieceChar === 'string' && m.pieceChar ? m.pieceChar : '車');
     setEditGauntletVerifyMode(m.verifyMode === 'tactic' ? 'tactic' : 'mate');
     setEditGauntletSparringRounds(String(typeof m.sparringRounds === 'number' ? m.sparringRounds : 0));
+    const accMap = m.acceptedMovesByPly as Record<string, unknown> | undefined;
+    const acc0 = Array.isArray(accMap?.['0']) ? accMap?.['0'] : [];
+    const firstExtra = acc0.find((x): x is string => typeof x === 'string' && x.trim().length > 0) || '';
+    setEditAcceptedFirstMove(firstExtra);
   };
 
   const makeUniqueItemKey = (base: string): string => {
@@ -910,6 +992,12 @@ export function TrainingPuzzlesPanel({
         editKind === 'gauntlet'
           ? (editLocaleValues['zh-CN']?.badgeLabel || '').trim()
           : (editLocaleValues['zh-CN']?.categoryLabel || '').trim();
+      const extraFirst = editAcceptedFirstMove.trim().toLowerCase();
+      if (extraFirst && /^[a-i][0-9][a-i][0-9]$/.test(extraFirst)) {
+        baseMeta.acceptedMovesByPly = { '0': [extraFirst] };
+      } else if (!extraFirst) {
+        delete baseMeta.acceptedMovesByPly;
+      }
       await api.upsertTrainingPuzzle({
         itemKey: effectiveItemKey,
         kind: editKind,
@@ -1550,16 +1638,142 @@ export function TrainingPuzzlesPanel({
   return (
     <div className="space-y-4">
       <section className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 space-y-3.5">
+        {diversityReport && (
+          <div className="rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] p-3 space-y-2 text-[12px]">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[var(--xq-text-primary)]">
+                破阵图五境多样性体检（总计 {diversityReport.totalPuzzles} 题 · {diversityReport.healthy ? '健康均衡' : '存在失衡预警'}）
+              </span>
+              <button
+                type="button"
+                onClick={() => setDiversityReport(null)}
+                className="text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+              >
+                收起
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+              {diversityReport.realms.map((r) => (
+                <div
+                  key={r.realmKey}
+                  className="rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-2 space-y-1"
+                >
+                  <div className="font-mono text-[11px] font-semibold text-[var(--xq-text-primary)]">{r.realmKey}</div>
+                  <div className="text-[11px] text-[var(--xq-text-secondary)]">
+                    开局 {r.opening} · 中局 {r.middlegame} · 残局 {r.endgame}
+                  </div>
+                  <div className="text-[11px] text-[var(--xq-text-muted)]">
+                    1步 {r.oneMove} · 多步 {r.multiMove}（最深 {r.maxAttackerSteps} 步）
+                  </div>
+                  {r.warnings.length > 0 && (
+                    <div className="text-[11px] text-[var(--xq-crimson)]">{r.warnings.join('；')}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {showReportsQueue && (
+          <div className="rounded-lg border border-[var(--xq-crimson)]/35 bg-[var(--xq-bg-canvas)] p-3 space-y-2 text-[12px]">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[var(--xq-crimson)]">
+                线上错题举报与异常 Cook 队列（{puzzleReports.length} 条待处理）
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowReportsQueue(false)}
+                className="text-[var(--xq-text-muted)] hover:text-[var(--xq-text-primary)] cursor-pointer"
+              >
+                收起
+              </button>
+            </div>
+            {loadingReports ? (
+              <div className="text-[var(--xq-text-muted)]">加载中…</div>
+            ) : puzzleReports.length === 0 ? (
+              <div className="text-[var(--xq-jade)]">暂无待处理举报，线上题库健康。</div>
+            ) : (
+              <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                {puzzleReports.map((rep) => (
+                  <div
+                    key={rep.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] px-2.5 py-2"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-semibold text-[var(--xq-text-primary)]">{rep.itemKey}</span>
+                      <span className="ml-2 text-[11px] text-[var(--xq-crimson)]">[{rep.reasonCode}]</span>
+                      <span className="ml-2 text-[11px] text-[var(--xq-text-muted)]">{rep.kind} · {rep.puzzleSource}</span>
+                      {rep.playedIccs && (
+                        <span className="ml-2 font-mono text-[11px] text-[var(--xq-amber)]">着法:{rep.playedIccs}</span>
+                      )}
+                      {rep.detail && <div className="text-[11px] text-[var(--xq-text-secondary)] truncate">{rep.detail}</div>}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleResolveReport(rep.id, 'deactivate')}
+                        className="rounded border border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] px-2 py-1 text-[11px] text-[var(--xq-crimson)] cursor-pointer"
+                      >
+                        下架熔断
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleResolveReport(rep.id, 'resolve')}
+                        className="rounded border border-[var(--xq-jade)]/40 bg-[var(--xq-jade-soft)] px-2 py-1 text-[11px] text-[var(--xq-jade)] cursor-pointer"
+                      >
+                        已修复
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleResolveReport(rep.id, 'dismiss')}
+                        className="rounded border border-[var(--xq-border)] px-2 py-1 text-[11px] text-[var(--xq-text-muted)] cursor-pointer"
+                      >
+                        忽略
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-[14px] font-semibold text-[var(--xq-text-primary)]">
               云端专项训练题库
             </h3>
             <p className="mt-0.5 text-[12px] text-[var(--xq-text-muted)]">
-              按栏目（杀法百科 / 残局定式 / 盲棋心算 / 反陷阱 / 每日精选 / 破阵图）与权限层级（Free / Pro）统一下发至移动端；破阵图支持同 nodeKey 多题池。
+              按栏目（杀法百科 / 残局定式 / 盲棋心算 / 反陷阱 / 每日精选 / 破阵图 / 棋力评测）统一下发至移动端；服务端入库强制校验唯一解与棋规，支持 tombstone 热下架。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={serverReauditing || items.length === 0}
+              onClick={() => void handleServerReaudit()}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-jade)]/40 bg-[var(--xq-jade-soft)] px-3 py-2 text-[12px] font-medium text-[var(--xq-jade)] hover:opacity-90 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>{serverReauditing ? '服务端重审中…' : '服务端重审'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleToggleDiversityReport()}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-border-strong)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-[12px] font-medium text-[var(--xq-text-secondary)] hover:border-[var(--xq-accent)] hover:text-[var(--xq-text-primary)] whitespace-nowrap cursor-pointer"
+            >
+              <span>多样性体检</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showReportsQueue;
+                setShowReportsQueue(next);
+                if (next) void handleLoadReports();
+              }}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[var(--xq-crimson)]/40 bg-[var(--xq-crimson-soft)] px-3 py-2 text-[12px] font-medium text-[var(--xq-crimson)] hover:opacity-90 whitespace-nowrap cursor-pointer"
+            >
+              <AlertCircle className="h-3.5 w-3.5" />
+              <span>错题举报{puzzleReports.length > 0 ? ` (${puzzleReports.length})` : ''}</span>
+            </button>
             <button
               type="button"
               disabled={items.length === 0 || batchAuditing}
@@ -1638,6 +1852,7 @@ export function TrainingPuzzlesPanel({
               { key: 'anti_trap', label: '反陷阱' },
               { key: 'daily', label: '每日精选' },
               { key: 'gauntlet', label: '破阵图' },
+              { key: 'assessment', label: '棋力评测' },
             ] as const
           ).map((opt) => {
             const active = kindFilter === opt.key;
@@ -2114,6 +2329,28 @@ export function TrainingPuzzlesPanel({
                         <td className="px-3 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium text-[var(--xq-text-primary)]">{getPuzzleDisplayTitle(item)}</span>
+                            {item.auditStatus && item.auditStatus !== 'pending' && (
+                              <span
+                                title={
+                                  item.auditProof
+                                    ? `阶段:${item.auditProof.phaseTag} · 求解器:${item.auditProof.solverVerified ? '已证明' : '未证明'} · 唯一性:${item.auditProof.uniquenessVerified ? '唯一' : '冲突'}${item.auditProof.issues?.length ? ` · ${item.auditProof.issues.map((i) => i.title).join('；')}` : ''}`
+                                    : item.quarantineReason || item.auditStatus
+                                }
+                                className={`inline-flex items-center rounded px-1.5 py-0 text-[10px] font-semibold leading-4 ${
+                                  item.auditStatus === 'pass'
+                                    ? 'bg-[var(--xq-jade-soft)] text-[var(--xq-jade)]'
+                                    : item.auditStatus === 'warn'
+                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                      : 'bg-[var(--xq-crimson-soft)] text-[var(--xq-crimson)]'
+                                }`}
+                              >
+                                {item.auditStatus === 'pass'
+                                  ? `深审通过${item.auditProof?.phaseTag ? `·${item.auditProof.phaseTag === 'middlegame' ? '中局' : item.auditProof.phaseTag === 'opening' ? '开局' : '残局'}` : ''}`
+                                  : item.auditStatus === 'warn'
+                                    ? '待复核'
+                                    : '未通过'}
+                              </span>
+                            )}
                             {(() => {
                               const auditRep = historyAuditByKey.get(item.itemKey);
                               if (!auditRep) return null;
@@ -2533,6 +2770,7 @@ export function TrainingPuzzlesPanel({
                   <option value="anti_trap">反陷阱</option>
                   <option value="daily">每日精选</option>
                   <option value="gauntlet">破阵图</option>
+                  <option value="assessment">棋力评测</option>
                 </select>
               </label>
 
@@ -2589,6 +2827,17 @@ export function TrainingPuzzlesPanel({
                   value={editSortOrder}
                   onChange={(e) => setEditSortOrder(e.target.value)}
                   className={`${INPUT_CLS} font-mono-num`}
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[12px] text-[var(--xq-text-secondary)]">首步等价正着白名单（可选，限非杀法题）</span>
+                <input
+                  type="text"
+                  value={editAcceptedFirstMove}
+                  onChange={(e) => setEditAcceptedFirstMove(e.target.value)}
+                  placeholder="例如 g3g4（最多 1 个额外 ICCS）"
+                  className={`${INPUT_CLS} font-mono`}
                 />
               </label>
             </div>

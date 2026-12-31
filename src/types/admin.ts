@@ -872,7 +872,95 @@ export interface BatchSummary {
   expiresAt: number | null;
 }
 
-export type TrainingPuzzleKind = 'tactic' | 'endgame' | 'blindfold' | 'anti_trap' | 'daily' | 'gauntlet';
+export type TrainingPuzzleKind =
+  | 'tactic'
+  | 'endgame'
+  | 'blindfold'
+  | 'anti_trap'
+  | 'daily'
+  | 'gauntlet'
+  | 'assessment';
+
+export type ServerAuditSeverity = 'pass' | 'warn' | 'high';
+
+export interface ServerAuditIssue {
+  code: string;
+  severity: ServerAuditSeverity;
+  title: string;
+  detail: string;
+}
+
+export interface ServerAuditEngineLine {
+  multipv: number;
+  firstMove: string;
+  pv: string[];
+  scoreCp: number;
+  mateIn?: number | null;
+  depth: number;
+}
+
+export interface ServerPuzzleAuditProof {
+  auditVersion: number;
+  engineVersion: string;
+  nnueLoaded: boolean;
+  nnueFingerprint?: string | null;
+  policy: string;
+  severity: ServerAuditSeverity;
+  solverVerified: boolean;
+  uniquenessVerified: boolean;
+  pieceCount: number;
+  phaseTag: 'opening' | 'middlegame' | 'endgame' | string;
+  issues: ServerAuditIssue[];
+  topLines: ServerAuditEngineLine[];
+  auditedAtMs: number;
+}
+
+export interface GauntletRealmDiversityItem {
+  realmKey: string;
+  total: number;
+  opening: number;
+  middlegame: number;
+  endgame: number;
+  oneMove: number;
+  multiMove: number;
+  maxAttackerSteps: number;
+  antiTrapCount: number;
+  mateCount: number;
+  tacticCount: number;
+  warnings: string[];
+}
+
+export interface GauntletDiversityReport {
+  totalPuzzles: number;
+  realms: GauntletRealmDiversityItem[];
+  healthy: boolean;
+}
+
+export interface ReauditTrainingPuzzlesResponse {
+  total: number;
+  passCount: number;
+  warnCount: number;
+  highCount: number;
+  quarantinedCount: number;
+  nnueLoaded: boolean;
+  nnueFingerprint?: string | null;
+  gauntletDiversity?: GauntletDiversityReport | null;
+}
+
+export interface PuzzleQualityReportItem {
+  id: string;
+  itemKey: string;
+  kind: string;
+  fen: string;
+  playedIccs?: string | null;
+  reasonCode: string;
+  detail: string;
+  puzzleSource: string;
+  puzzleVersion: number;
+  clientVersion?: string | null;
+  status: 'open' | 'resolved' | 'dismissed' | string;
+  createdAt: number;
+}
 
 export type DifficultyCode = 'basic' | 'intermediate' | 'hard' | 'master';
 
@@ -902,6 +990,11 @@ export interface TrainingPuzzleItem {
   sortOrder: number;
   isActive: boolean;
   version: number;
+  auditStatus?: 'pending' | 'pass' | 'warn' | 'fail' | string;
+  auditVersion?: number;
+  auditProof?: ServerPuzzleAuditProof | null;
+  auditedAt?: number | null;
+  quarantineReason?: string | null;
   translations?: Record<string, TrainingPuzzleTranslationDto>;
 }
 
@@ -933,6 +1026,7 @@ export interface TrainingPuzzlePreviewItem {
   sideToMove?: string | null;
   pieceCount: number;
   boardRows: string[];
+  auditProof?: ServerPuzzleAuditProof | null;
 }
 
 export interface BatchPreviewTrainingPuzzlesResponse {

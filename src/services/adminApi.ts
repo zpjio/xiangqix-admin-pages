@@ -17,6 +17,9 @@ import type {
   AuditLogsListResponse,
   BatchImportTrainingPuzzlesResponse,
   BatchPreviewTrainingPuzzlesResponse,
+  GauntletDiversityReport,
+  PuzzleQualityReportItem,
+  ReauditTrainingPuzzlesResponse,
   ContentPack,
   ContentPackGame,
   CreateBillingSkuPayload,
@@ -198,6 +201,16 @@ export interface AdminApiClient {
     item: UpsertTrainingPuzzleInput,
   ): Promise<{ item: TrainingPuzzleItem }>;
   deleteTrainingPuzzle(itemKey: string, hard?: boolean): Promise<void>;
+  reauditTrainingPuzzles(params?: {
+    kind?: string;
+    quarantineFailed?: boolean;
+  }): Promise<ReauditTrainingPuzzlesResponse>;
+  getGauntletDiversityReport(): Promise<GauntletDiversityReport>;
+  getPuzzleQualityReports(status?: string): Promise<{ reports: PuzzleQualityReportItem[] }>;
+  resolvePuzzleQualityReport(
+    reportId: string,
+    action: 'resolve' | 'dismiss' | 'deactivate',
+  ): Promise<{ ok: boolean; status: string; deactivated: boolean }>;
   getAuditLogs(
     params?:
       | number
@@ -817,6 +830,42 @@ export class LiveAdminApiClient implements AdminApiClient {
     await this.request(`/v1/admin/content/training-puzzles/${encodeURIComponent(itemKey)}${qs}`, {
       method: 'DELETE',
     });
+  }
+
+  reauditTrainingPuzzles(params?: { kind?: string; quarantineFailed?: boolean }) {
+    return this.request<ReauditTrainingPuzzlesResponse>(
+      '/v1/admin/content/training-puzzles/reaudit',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: params?.kind || null,
+          quarantineFailed: Boolean(params?.quarantineFailed),
+        }),
+      },
+    );
+  }
+
+  getGauntletDiversityReport() {
+    return this.request<GauntletDiversityReport>(
+      '/v1/admin/content/gauntlet/diversity-report',
+    );
+  }
+
+  getPuzzleQualityReports(status?: string) {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request<{ reports: PuzzleQualityReportItem[] }>(
+      `/v1/admin/content/puzzle-reports${qs}`,
+    );
+  }
+
+  resolvePuzzleQualityReport(reportId: string, action: 'resolve' | 'dismiss' | 'deactivate') {
+    return this.request<{ ok: boolean; status: string; deactivated: boolean }>(
+      `/v1/admin/content/puzzle-reports/${encodeURIComponent(reportId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ action }),
+      },
+    );
   }
 
   async previewDailyPuzzleHit(date: string): Promise<DailyPuzzleResolution> {
