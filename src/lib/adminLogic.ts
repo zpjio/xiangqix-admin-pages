@@ -475,6 +475,11 @@ export function resolveDailyPuzzleForDate(
         solutionIccs: [...matchedOverride.solutionIccs],
         hint: matchedOverride.hint || '',
         sourceLabel: matchedOverride.sourceLabel || '节日/赛事指定特辑',
+        theme: matchedOverride.theme ?? null,
+        themeScope: matchedOverride.themeScope ?? 'translated_only',
+        badge: matchedOverride.badge ?? null,
+        eggNote: matchedOverride.eggNote ?? null,
+        stampText: matchedOverride.stampText ?? null,
       },
     };
   }
@@ -506,6 +511,11 @@ export function resolveDailyPuzzleForDate(
         solutionIccs: [...picked.solutionIccs],
         hint: picked.hint || '',
         sourceLabel: picked.sourceLabel || '云端自动轮播题库池',
+        theme: picked.theme ?? null,
+        themeScope: picked.themeScope ?? 'translated_only',
+        badge: picked.badge ?? null,
+        eggNote: picked.eggNote ?? null,
+        stampText: picked.stampText ?? null,
       },
     };
   }
@@ -602,4 +612,3 @@ export function splitMultiGamePgn(rawText: string): ParsedPgnGameEntry[] {
       };
     });
 }
-
