@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
   Check,
+  Coins,
   Copy,
   Edit3,
   Handshake,
   Layers,
   Plus,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   TicketPercent,
   X,
@@ -18,6 +20,8 @@ import {
   type AdminAffiliateCommissionDto,
   type AdminAffiliatePartnerDto,
   type AdminBillingCouponDto,
+  type AdminMobilePointsConfigDto,
+  type AdminMobilePointsConfigValues,
   type AdminPlanDto,
   type ExpiryReminderRunStats,
 } from '../services/commercializationApi';
@@ -31,7 +35,7 @@ export interface CommercializationConfigPanelProps {
   onNotify?: (message: string, kind?: 'success' | 'error') => void;
 }
 
-type SubTab = 'plans' | 'coupons' | 'affiliates' | 'reminders';
+type SubTab = 'plans' | 'points' | 'coupons' | 'affiliates' | 'reminders';
 
 const INPUT_CLS =
   'w-full rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-canvas)] px-3 py-2 text-xs text-[var(--xq-text-primary)] placeholder:text-[var(--xq-text-muted)] focus:border-[var(--xq-accent)] focus:outline-none transition-colors';
@@ -104,6 +108,11 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
   const [plans, setPlans] = useState<AdminPlanDto[]>([]);
   const [editingPlan, setEditingPlan] = useState<AdminPlanDto | null>(null);
 
+  // Mobile points config state
+  const [pointsConfig, setPointsConfig] = useState<AdminMobilePointsConfigDto | null>(null);
+  const [pointsDefaults, setPointsDefaults] = useState<AdminMobilePointsConfigValues | null>(null);
+  const [pointsDraft, setPointsDraft] = useState<AdminMobilePointsConfigValues | null>(null);
+
   // Coupons state (use Yuan for fixed amount & min threshold to avoid 100x ops mistakes)
   const [coupons, setCoupons] = useState<AdminBillingCouponDto[]>([]);
   const [couponCode, setCouponCode] = useState('');
@@ -162,6 +171,17 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
       if (target === 'plans') {
         const list = await api.listPlans();
         setPlans(list);
+      } else if (target === 'points') {
+        const res = await api.getMobilePointsConfig();
+        setPointsConfig(res.config);
+        setPointsDefaults(res.defaults);
+        setPointsDraft({
+          welcomeBonus: res.config.welcomeBonus,
+          checkinCycleRewards: [...res.config.checkinCycleRewards],
+          dailyFreeQuotas: { ...res.config.dailyFreeQuotas },
+          featureCosts: { ...res.config.featureCosts },
+          dailyTaskRewards: { ...res.config.dailyTaskRewards },
+        });
       } else if (target === 'coupons') {
         setCoupons(await api.listCoupons());
       } else if (target === 'affiliates') {
@@ -432,8 +452,63 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
     );
   }, [affiliates]);
 
+  const handleResetPointsDefaults = () => {
+    if (!pointsDefaults) return;
+    setPointsDraft({
+      welcomeBonus: pointsDefaults.welcomeBonus,
+      checkinCycleRewards: [...pointsDefaults.checkinCycleRewards],
+      dailyFreeQuotas: { ...pointsDefaults.dailyFreeQuotas },
+      featureCosts: { ...pointsDefaults.featureCosts },
+      dailyTaskRewards: { ...pointsDefaults.dailyTaskRewards },
+    });
+    notify('已填充推荐默认值，点击「保存积分配置」后生效');
+  };
+
+  const handleSavePointsConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pointsDraft) return;
+    const snap = structuredClone(pointsDraft);
+    const taskSum =
+      snap.dailyTaskRewards.dailyPlay +
+      snap.dailyTaskRewards.dailyPuzzle +
+      snap.dailyTaskRewards.dailyMistake;
+    setConfirmState({
+      open: true,
+      title: '确认保存移动端积分与配额配置',
+      description: '保存后将通过 /v1/meta 实时下发至移动端，无需发版（迎新礼包仅对后续新用户生效）。',
+      impacts: [
+        `每日免费：支招 ${snap.dailyFreeQuotas.aiHint} · 复盘 ${snap.dailyFreeQuotas.gameReview} · 残局提示 ${snap.dailyFreeQuotas.puzzleHint}`,
+        `超额扣分：支招 ${snap.featureCosts.aiHint} · 复盘 ${snap.featureCosts.gameReview} · 残局提示 ${snap.featureCosts.puzzleHint}`,
+        `迎新礼包 ${snap.welcomeBonus} 分 · 每日任务合计 ${taskSum} 分`,
+      ],
+      confirmLabel: '确认保存并生效',
+      onConfirm: async () => {
+        setConfirmLoading(true);
+        try {
+          const res = await api.updateMobilePointsConfig(snap);
+          setPointsConfig(res.config);
+          setPointsDefaults(res.defaults);
+          setPointsDraft({
+            welcomeBonus: res.config.welcomeBonus,
+            checkinCycleRewards: [...res.config.checkinCycleRewards],
+            dailyFreeQuotas: { ...res.config.dailyFreeQuotas },
+            featureCosts: { ...res.config.featureCosts },
+            dailyTaskRewards: { ...res.config.dailyTaskRewards },
+          });
+          setConfirmState(null);
+          notify(`积分与配额配置已更新至 v${res.config.version}`);
+        } catch (err) {
+          notify(err instanceof Error ? err.message : '保存积分配置失败', 'error');
+        } finally {
+          setConfirmLoading(false);
+        }
+      },
+    });
+  };
+
   const subTabs: { key: SubTab; label: string; icon: typeof Layers }[] = [
     { key: 'plans', label: '套餐档位配额', icon: Layers },
+    { key: 'points', label: '积分与配额', icon: Coins },
     { key: 'coupons', label: '优惠码管理', icon: TicketPercent },
     { key: 'affiliates', label: '主播 CPS 分销', icon: Handshake },
     { key: 'reminders', label: '温和到期提醒', icon: BellRing },
@@ -761,6 +836,366 @@ export const CommercializationConfigPanel: React.FC<CommercializationConfigPanel
               </div>
             </form>
           )}
+        </div>
+      )}
+
+      {/* 1.5 移动端积分与配额 */}
+      {tab === 'points' && (
+        <div className="space-y-4 text-xs">
+          {!pointsDraft ? (
+            <div className="rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] py-10 text-center text-[var(--xq-text-muted)]">
+              {loading ? '正在加载积分与配额配置…' : '暂无配置数据，请点击刷新重试'}
+            </div>
+          ) : (() => {
+            const cycleTotal = pointsDraft.checkinCycleRewards.reduce(
+              (acc, v) => acc + (Number.isFinite(v) ? v : 0),
+              0,
+            );
+            const cycleAvg = Math.round(cycleTotal / 7);
+            const dailyTaskSum =
+              pointsDraft.dailyTaskRewards.dailyPlay +
+              pointsDraft.dailyTaskRewards.dailyPuzzle +
+              pointsDraft.dailyTaskRewards.dailyMistake;
+            const dailyFullOutput = cycleAvg + dailyTaskSum;
+            const extraReviews =
+              pointsDraft.featureCosts.gameReview > 0
+                ? Math.floor(dailyFullOutput / pointsDraft.featureCosts.gameReview)
+                : null;
+            const extraHints =
+              pointsDraft.featureCosts.aiHint > 0
+                ? Math.floor(dailyFullOutput / pointsDraft.featureCosts.aiHint)
+                : null;
+
+            return (
+              <form onSubmit={handleSavePointsConfig} className="space-y-4">
+                {/* 经济模型速算条 */}
+                <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4 lg:grid-cols-4">
+                  <div>
+                    <div className="text-[11px] text-[var(--xq-text-muted)]">7 日连签总计</div>
+                    <div className="mt-1 font-mono-num text-base font-semibold text-[var(--xq-accent)]">
+                      {cycleTotal} 分
+                      <span className="ml-1.5 text-[11px] font-normal text-[var(--xq-text-muted)]">
+                        日均 {cycleAvg}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--xq-text-muted)]">每日全勤产出</div>
+                    <div className="mt-1 font-mono-num text-base font-semibold text-[var(--xq-jade)]">
+                      {dailyFullOutput} 分
+                      <span className="ml-1.5 text-[11px] font-normal text-[var(--xq-text-muted)]">
+                        任务 {dailyTaskSum}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--xq-text-muted)]">等效超额能力</div>
+                    <div className="mt-1 font-mono-num text-[13px] font-medium text-[var(--xq-text-primary)]">
+                      {extraReviews === null ? '复盘免费' : `≈ ${extraReviews} 次复盘`}
+                      <span className="mx-1 text-[var(--xq-text-muted)]">/</span>
+                      {extraHints === null ? '支招免费' : `${extraHints} 次支招`}
+                    </div>
+                  </div>
+                  <div className="flex flex-col justify-center lg:items-end">
+                    <div className="font-mono-num text-[12px] font-medium text-[var(--xq-text-secondary)]">
+                      当前版本 v{pointsConfig?.version ?? 1}
+                    </div>
+                    <div className="mt-0.5 font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                      {pointsConfig?.updatedAt
+                        ? `更新于 ${formatDateTime(pointsConfig.updatedAt)}`
+                        : '使用推荐默认值'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4 分组紧凑表单 */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* 每日免费额度 */}
+                  <div className="space-y-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
+                    <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-2">
+                      <span className="text-sm font-semibold text-[var(--xq-text-primary)]">
+                        每日免费额度
+                      </span>
+                      <span className="text-[11px] text-[var(--xq-text-muted)]">范围 0 ~ 100 次/日</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-3">
+                      <label className="space-y-1">
+                        <span className="text-[var(--xq-text-secondary)]">引擎支招</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          required
+                          className={`${INPUT_CLS} font-mono-num`}
+                          value={pointsDraft.dailyFreeQuotas.aiHint}
+                          onChange={(e) =>
+                            setPointsDraft({
+                              ...pointsDraft,
+                              dailyFreeQuotas: {
+                                ...pointsDraft.dailyFreeQuotas,
+                                aiHint: Math.trunc(Number(e.target.value) || 0),
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[var(--xq-text-secondary)]">全盘复盘</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          required
+                          className={`${INPUT_CLS} font-mono-num`}
+                          value={pointsDraft.dailyFreeQuotas.gameReview}
+                          onChange={(e) =>
+                            setPointsDraft({
+                              ...pointsDraft,
+                              dailyFreeQuotas: {
+                                ...pointsDraft.dailyFreeQuotas,
+                                gameReview: Math.trunc(Number(e.target.value) || 0),
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[var(--xq-text-secondary)]">残局提示</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          required
+                          className={`${INPUT_CLS} font-mono-num`}
+                          value={pointsDraft.dailyFreeQuotas.puzzleHint}
+                          onChange={(e) =>
+                            setPointsDraft({
+                              ...pointsDraft,
+                              dailyFreeQuotas: {
+                                ...pointsDraft.dailyFreeQuotas,
+                                puzzleHint: Math.trunc(Number(e.target.value) || 0),
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* 超额单次消耗 */}
+                  <div className="space-y-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
+                    <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-2">
+                      <span className="text-sm font-semibold text-[var(--xq-text-primary)]">
+                        超额单次扣分
+                      </span>
+                      <span className="text-[11px] text-[var(--xq-text-muted)]">范围 0 ~ 500 分/次</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-3">
+                      <label className="space-y-1">
+                        <span className="text-[var(--xq-text-secondary)]">引擎支招</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={500}
+                          required
+                          className={`${INPUT_CLS} font-mono-num`}
+                          value={pointsDraft.featureCosts.aiHint}
+                          onChange={(e) =>
+                            setPointsDraft({
+                              ...pointsDraft,
+                              featureCosts: {
+                                ...pointsDraft.featureCosts,
+                                aiHint: Math.trunc(Number(e.target.value) || 0),
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[var(--xq-text-secondary)]">全盘复盘</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={500}
+                          required
+                          className={`${INPUT_CLS} font-mono-num`}
+                          value={pointsDraft.featureCosts.gameReview}
+                          onChange={(e) =>
+                            setPointsDraft({
+                              ...pointsDraft,
+                              featureCosts: {
+                                ...pointsDraft.featureCosts,
+                                gameReview: Math.trunc(Number(e.target.value) || 0),
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[var(--xq-text-secondary)]">残局提示</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={500}
+                          required
+                          className={`${INPUT_CLS} font-mono-num`}
+                          value={pointsDraft.featureCosts.puzzleHint}
+                          onChange={(e) =>
+                            setPointsDraft({
+                              ...pointsDraft,
+                              featureCosts: {
+                                ...pointsDraft.featureCosts,
+                                puzzleHint: Math.trunc(Number(e.target.value) || 0),
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 迎新与 7 日连签 */}
+                <div className="space-y-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--xq-border)] pb-2">
+                    <span className="text-sm font-semibold text-[var(--xq-text-primary)]">
+                      迎新礼包与 7 日连签奖励
+                    </span>
+                    <span className="text-[11px] text-[var(--xq-text-muted)]">
+                      迎新礼仅对后续新用户生效；签到周期固定 7 天
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-8">
+                    <label className="space-y-1 md:col-span-1">
+                      <span className="text-[var(--xq-accent)] font-medium">迎新礼包</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={5000}
+                        required
+                        className={`${INPUT_CLS} font-mono-num`}
+                        value={pointsDraft.welcomeBonus}
+                        onChange={(e) =>
+                          setPointsDraft({
+                            ...pointsDraft,
+                            welcomeBonus: Math.trunc(Number(e.target.value) || 0),
+                          })
+                        }
+                      />
+                    </label>
+                    {pointsDraft.checkinCycleRewards.map((val, idx) => (
+                      <label key={idx} className="space-y-1">
+                        <span className="text-[var(--xq-text-secondary)]">第 {idx + 1} 天</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000}
+                          required
+                          className={`${INPUT_CLS} font-mono-num`}
+                          value={val}
+                          onChange={(e) => {
+                            const nextCycle = [...pointsDraft.checkinCycleRewards];
+                            nextCycle[idx] = Math.trunc(Number(e.target.value) || 0);
+                            setPointsDraft({
+                              ...pointsDraft,
+                              checkinCycleRewards: nextCycle,
+                            });
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 每日活跃任务奖励 */}
+                <div className="space-y-3 rounded-xl border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] p-4">
+                  <div className="flex items-center justify-between border-b border-[var(--xq-border)] pb-2">
+                    <span className="text-sm font-semibold text-[var(--xq-text-primary)]">
+                      每日活跃任务奖励
+                    </span>
+                    <span className="text-[11px] text-[var(--xq-text-muted)]">范围 0 ~ 500 分/项</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <label className="space-y-1">
+                      <span className="text-[var(--xq-text-secondary)]">每日对弈（≥10回合）</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        required
+                        className={`${INPUT_CLS} font-mono-num`}
+                        value={pointsDraft.dailyTaskRewards.dailyPlay}
+                        onChange={(e) =>
+                          setPointsDraft({
+                            ...pointsDraft,
+                            dailyTaskRewards: {
+                              ...pointsDraft.dailyTaskRewards,
+                              dailyPlay: Math.trunc(Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[var(--xq-text-secondary)]">每日残局</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        required
+                        className={`${INPUT_CLS} font-mono-num`}
+                        value={pointsDraft.dailyTaskRewards.dailyPuzzle}
+                        onChange={(e) =>
+                          setPointsDraft({
+                            ...pointsDraft,
+                            dailyTaskRewards: {
+                              ...pointsDraft.dailyTaskRewards,
+                              dailyPuzzle: Math.trunc(Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[var(--xq-text-secondary)]">每日错题重练</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        required
+                        className={`${INPUT_CLS} font-mono-num`}
+                        value={pointsDraft.dailyTaskRewards.dailyMistake}
+                        onChange={(e) =>
+                          setPointsDraft({
+                            ...pointsDraft,
+                            dailyTaskRewards: {
+                              ...pointsDraft.dailyTaskRewards,
+                              dailyMistake: Math.trunc(Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={loading || !pointsDefaults}
+                    onClick={handleResetPointsDefaults}
+                    className={SECONDARY_BTN_CLS}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>恢复推荐默认</span>
+                  </button>
+                  <button type="submit" disabled={loading} className={PRIMARY_BTN_CLS}>
+                    {loading ? '保存中…' : '保存积分配置'}
+                  </button>
+                </div>
+              </form>
+            );
+          })()}
         </div>
       )}
 

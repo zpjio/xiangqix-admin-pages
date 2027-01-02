@@ -162,6 +162,42 @@ export interface AdminAffiliateCommissionDto {
   settledAt: number | null;
 }
 
+export interface AdminMobilePointsQuotas {
+  aiHint: number;
+  gameReview: number;
+  puzzleHint: number;
+}
+
+export interface AdminMobilePointsCosts {
+  aiHint: number;
+  gameReview: number;
+  puzzleHint: number;
+}
+
+export interface AdminMobilePointsDailyTasks {
+  dailyPlay: number;
+  dailyPuzzle: number;
+  dailyMistake: number;
+}
+
+export interface AdminMobilePointsConfigValues {
+  welcomeBonus: number;
+  checkinCycleRewards: number[];
+  dailyFreeQuotas: AdminMobilePointsQuotas;
+  featureCosts: AdminMobilePointsCosts;
+  dailyTaskRewards: AdminMobilePointsDailyTasks;
+}
+
+export interface AdminMobilePointsConfigDto extends AdminMobilePointsConfigValues {
+  version: number;
+  updatedAt: number;
+}
+
+export interface AdminMobilePointsConfigResponse {
+  config: AdminMobilePointsConfigDto;
+  defaults: AdminMobilePointsConfigValues;
+}
+
 export interface ExpiryReminderRunStats {
   scannedUsers: number;
   sentMessages: number;
@@ -282,6 +318,22 @@ export function createCommercializationApi(opts: CommercializationClientOptions 
         opts,
       );
       return data.commission ?? data;
+    },
+    async getMobilePointsConfig(): Promise<AdminMobilePointsConfigResponse> {
+      return requestJson<AdminMobilePointsConfigResponse>(
+        '/v1/admin/mobile-points-config',
+        { method: 'GET' },
+        opts,
+      );
+    },
+    async updateMobilePointsConfig(
+      input: AdminMobilePointsConfigValues,
+    ): Promise<AdminMobilePointsConfigResponse> {
+      return requestJson<AdminMobilePointsConfigResponse>(
+        '/v1/admin/mobile-points-config',
+        { method: 'PUT', body: JSON.stringify(input) },
+        opts,
+      );
     },
     async runExpiryReminders(): Promise<ExpiryReminderRunStats> {
       return requestJson<ExpiryReminderRunStats>(

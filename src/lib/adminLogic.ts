@@ -279,6 +279,7 @@ export function classifyAuditCategory(action: string): Exclude<AuditCategory, 'a
   if (
     a.startsWith('billing.') ||
     a.startsWith('plans.') ||
+    a.startsWith('mobile_points_config.') ||
     a.startsWith('affiliates.') ||
     a.startsWith('credits.') ||
     a.includes('coupon') ||

@@ -450,6 +450,7 @@ export interface AdminUserSummary {
   planCode: PlanCode;
   planExpiresAt: number | null;
   creditsBalance?: number;
+  mobilePointsBalance?: number | null;
   syncedGamesCount: number;
   totalSyncBytes: number;
   activeDevicesCount: number;
@@ -495,10 +496,31 @@ export interface UserSession {
   ip?: string;
 }
 
+export interface AdminMobilePointsLedgerItem {
+  id: string;
+  type: 'earn' | 'spend' | string;
+  action: string;
+  title: string;
+  amount: number;
+  balanceAfter: number;
+  createdAt: number;
+}
+
+export interface AdminMobilePointsSummary {
+  balance: number;
+  totalEarned: number;
+  totalSpent: number;
+  consecutiveDays: number;
+  lastCheckInDate?: string | null;
+  syncedAt: number;
+  ledger: AdminMobilePointsLedgerItem[];
+}
+
 export interface UserDetailResponse {
   user: AdminUserSummary & { syncSeq: number };
   entitlements: UserEntitlement[];
   sessions: UserSession[];
+  mobilePoints?: AdminMobilePointsSummary | null;
 }
 
 export type RedeemCodeStatusFilter =

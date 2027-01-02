@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Cloud,
   Coins,
   Copy,
@@ -134,6 +136,9 @@ export function UsersView({
   const [creditsReason, setCreditsReason] = useState('');
   const [creditsSubmitting, setCreditsSubmitting] = useState(false);
 
+  // Collapsible read-only mobile active points ledger inside Detail Drawer
+  const [mobileLedgerExpanded, setMobileLedgerExpanded] = useState(false);
+
   // Grant Modal
   const [grantTarget, setGrantTarget] = useState<AdminUserSummary | null>(null);
   const [grantPlanCode, setGrantPlanCode] = useState<'member' | 'member_yearly'>('member_yearly');
@@ -236,11 +241,13 @@ export function UsersView({
       setEditingNickname(false);
       setCreditsPanelOpen(false);
       setCreditsReason('');
+      setMobileLedgerExpanded(false);
       loadUserDetail(selectedUserId);
     } else {
       setDetail(null);
       setEditingNickname(false);
       setCreditsPanelOpen(false);
+      setMobileLedgerExpanded(false);
     }
   }, [selectedUserId, loadUserDetail]);
 
@@ -833,7 +840,7 @@ export function UsersView({
                   <th className="py-2.5 px-4 text-left font-medium">用户昵称 / UUID</th>
                   <th className="py-2.5 px-3 text-left font-medium">绑定身份</th>
                   <th className="py-2.5 px-3 text-left font-medium">会员方案 / 到期</th>
-                  <th className="py-2.5 px-3 text-right font-medium">云棋谱 / AI 积分</th>
+                  <th className="py-2.5 px-3 text-right font-medium">云棋谱 / 积分</th>
                   <th className="py-2.5 px-3 text-right font-medium">在线设备</th>
                   <th className="py-2.5 px-3 text-left font-medium">状态</th>
                   <th className="py-2.5 px-3 text-left font-medium">注册时间</th>
@@ -916,7 +923,7 @@ export function UsersView({
                             {u.syncedGamesCount} 局 · {formatBytes(u.totalSyncBytes)}
                           </div>
                           <div className="text-[11px] text-[var(--xq-text-muted)]">
-                            AI 积分 {credits}
+                            活跃 {u.mobilePointsBalance !== null && u.mobilePointsBalance !== undefined ? u.mobilePointsBalance : '—'} · AI {credits}
                           </div>
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono-num text-[var(--xq-text-secondary)]">
@@ -1024,9 +1031,11 @@ export function UsersView({
                   <div className="flex items-center gap-x-1.5 min-w-0 truncate">
                     <span>{u.syncedGamesCount} 局</span>
                     <span className="text-[var(--xq-text-muted)]">·</span>
-                    <span>积分 {u.creditsBalance ?? 0}</span>
+                    <span>活跃分 {u.mobilePointsBalance !== null && u.mobilePointsBalance !== undefined ? u.mobilePointsBalance : '—'}</span>
                     <span className="text-[var(--xq-text-muted)]">·</span>
-                    <span>在线 {u.activeDevicesCount} 台</span>
+                    <span>AI分 {u.creditsBalance ?? 0}</span>
+                    <span className="text-[var(--xq-text-muted)]">·</span>
+                    <span>{u.activeDevicesCount} 台</span>
                   </div>
                   <span className="text-[11px] text-[var(--xq-text-muted)] shrink-0">
                     {formatDateShort(u.createdAt)}
@@ -1247,6 +1256,103 @@ export function UsersView({
                   <div className="mt-0.5 font-mono-num text-[var(--xq-text-secondary)]">
                     {formatDateShort(detail.user.createdAt)}
                   </div>
+                </div>
+                <div className="col-span-2 pt-2 border-t border-[var(--xq-border)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11px] text-[var(--xq-text-muted)]">
+                        <span>移动端活跃积分</span>
+                        <span className="rounded bg-[var(--xq-bg-elevated)] px-1.5 py-0.5 text-[10px]">
+                          只读
+                        </span>
+                      </div>
+                      {detail.mobilePoints ? (
+                        <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono-num">
+                          <span className="text-[15px] font-semibold text-[var(--xq-accent)]">
+                            {detail.mobilePoints.balance}
+                          </span>
+                          <span className="text-[11px] text-[var(--xq-text-secondary)]">
+                            连签 {detail.mobilePoints.consecutiveDays} 天 · 累赚{' '}
+                            {detail.mobilePoints.totalEarned} / 累耗 {detail.mobilePoints.totalSpent}
+                          </span>
+                          {detail.mobilePoints.lastCheckInDate && (
+                            <span className="text-[11px] text-[var(--xq-text-muted)]">
+                              · 上次签到 {detail.mobilePoints.lastCheckInDate}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 text-[12px] text-[var(--xq-text-muted)]">
+                          —（暂无移动端同步记录）
+                        </div>
+                      )}
+                    </div>
+                    {detail.mobilePoints && (
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span className="font-mono-num text-[11px] text-[var(--xq-text-muted)]">
+                          同步于 {formatDateTime(detail.mobilePoints.syncedAt)}
+                        </span>
+                        {detail.mobilePoints.ledger.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setMobileLedgerExpanded((v) => !v)}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--xq-accent)] hover:underline cursor-pointer"
+                          >
+                            <span>
+                              {mobileLedgerExpanded
+                                ? '收起流水'
+                                : `展开最近流水（${detail.mobilePoints.ledger.length}）`}
+                            </span>
+                            {mobileLedgerExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {mobileLedgerExpanded &&
+                    detail.mobilePoints &&
+                    detail.mobilePoints.ledger.length > 0 && (
+                      <div className="mt-2.5 max-h-64 overflow-y-auto rounded-lg border border-[var(--xq-border)] bg-[var(--xq-bg-surface)] divide-y divide-[var(--xq-border)]">
+                        {detail.mobilePoints.ledger.map((tx) => {
+                          const isPositive = tx.amount >= 0;
+                          return (
+                            <div
+                              key={tx.id}
+                              className="flex items-center justify-between gap-2 px-3 py-2 text-[11px]"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-medium text-[var(--xq-text-primary)]">
+                                  {tx.title || tx.action || '积分变动'}
+                                </div>
+                                <div className="mt-0.5 font-mono-num text-[var(--xq-text-muted)]">
+                                  {tx.createdAt > 0 ? formatDateTime(tx.createdAt) : '—'}
+                                  {tx.action ? ` · ${tx.action}` : ''}
+                                </div>
+                              </div>
+                              <div className="text-right font-mono-num shrink-0">
+                                <div
+                                  className={`font-semibold ${
+                                    isPositive
+                                      ? 'text-[var(--xq-jade)]'
+                                      : 'text-[var(--xq-crimson)]'
+                                  }`}
+                                >
+                                  {isPositive ? `+${tx.amount}` : tx.amount}
+                                </div>
+                                <div className="text-[var(--xq-text-muted)]">
+                                  余额 {tx.balanceAfter}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                 </div>
               </div>
 

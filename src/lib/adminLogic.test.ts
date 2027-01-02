@@ -405,6 +405,7 @@ test('classifyAuditCategory routes billing, messages, content, auth, risk, redee
   assert.equal(classifyAuditCategory('billing.sku_updated'), 'billing');
   assert.equal(classifyAuditCategory('billing.coupon_created'), 'billing');
   assert.equal(classifyAuditCategory('plans.updated'), 'billing');
+  assert.equal(classifyAuditCategory('mobile_points_config.updated'), 'billing');
   assert.equal(classifyAuditCategory('affiliates.commission_updated'), 'billing');
   assert.equal(classifyAuditCategory('credits.adjusted'), 'billing');
   assert.equal(classifyAuditCategory('user.banned'), 'risk');
